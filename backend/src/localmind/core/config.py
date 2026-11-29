@@ -6,11 +6,6 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_SYSTEM_PROMPT = (
-    "You are LocalMind, a helpful AI assistant running privately on this company's own "
-    "infrastructure. Answer clearly and concisely. If you are not sure about something, say so."
-)
-
 
 class Settings(BaseSettings):
     """Application settings, resolved from LOCALMIND_* environment variables, then `.env`."""
@@ -28,7 +23,9 @@ class Settings(BaseSettings):
     ollama_timeout_seconds: float = Field(default=300.0, gt=0)
 
     default_model: str = "qwen3:1.7b"
-    system_prompt: str = DEFAULT_SYSTEM_PROMPT
+    # Built-in instructions sent first in every system message. None: LocalMind's default,
+    # written in the business's preferred language (English or Russian).
+    system_prompt: str | None = None
     # Total tokens passed to the model (prompt + response); sent to Ollama as num_ctx.
     context_window: int = Field(default=4096, ge=512)
     max_response_tokens: int = Field(default=1024, ge=16)

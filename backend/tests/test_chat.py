@@ -8,10 +8,16 @@ from localmind.core.config import Settings
 from localmind.db import Database
 from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
 from localmind.modules.assistant.repository import ConfigRepository
+from localmind.modules.chat.prompt import PromptBuilder
 from localmind.modules.chat.service import ChatService
 from localmind.modules.chat.sse import sse_events
 from localmind.providers.base import ChatMessage
 from localmind.providers.fake import FakeProvider
+
+# An unconfigured install: the fixture's built-in instructions plus the Russian defaults.
+RU_DEFAULT = PromptBuilder("SYSTEM", context_window=1024, max_response_tokens=256).system_prompt(
+    BusinessProfile(), AssistantConfiguration()
+)
 
 
 def repository(client: TestClient) -> ConfigRepository:
@@ -42,7 +48,7 @@ def test_stream_event_sequence(client: TestClient) -> None:
     assert "".join(str(d["content"]) for n, d in events if n == "token") == "Hello, world!"
     done = events[-1][1]
     assert done["finish_reason"] == "stop"
-    assert done["usage"] == {"prompt_tokens": len("SYSTEM") + len("Hi"), "completion_tokens": 4}
+    assert done["usage"] == {"prompt_tokens": len(RU_DEFAULT) + len("Hi"), "completion_tokens": 4}
 
 
 def test_thinking_is_streamed_as_separate_events(client: TestClient, fake: FakeProvider) -> None:
@@ -67,7 +73,7 @@ def test_thinking_is_streamed_as_separate_events(client: TestClient, fake: FakeP
 def test_stream_sends_system_prompt_and_options(client: TestClient, fake: FakeProvider) -> None:
     post_chat(client)
     call = fake.calls[0]
-    assert call.messages[0] == ChatMessage(role="system", content="SYSTEM")
+    assert call.messages[0] == ChatMessage(role="system", content=RU_DEFAULT)
     assert call.messages[1:] == [ChatMessage(role="user", content="Hi")]
     assert call.options.num_ctx == 1024
     assert call.options.max_tokens == 256
@@ -141,12 +147,14 @@ def test_saved_configuration_applies_to_next_request_without_restart(
 ) -> None:
     post_chat(client)
     repo = repository(client)
-    repo.save_business_profile(BusinessProfile(company_name="Acme Dental", industry="Healthcare"))
+    repo.save_business_profile(
+        BusinessProfile(company_name="Acme Dental", industry="Healthcare", preferred_language="")
+    )
     repo.save_assistant(AssistantConfiguration(name="Aida", response_rules=("Be brief",)))
     post_chat(client)
 
     before, after = fake.calls[0].messages[0].content, fake.calls[1].messages[0].content
-    assert before == "SYSTEM"
+    assert before == RU_DEFAULT
     assert after.startswith("SYSTEM\n\n")
     for expected in ("Aida", "Acme Dental", "Industry: Healthcare", "- Be brief"):
         assert expected in after

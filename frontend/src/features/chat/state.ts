@@ -9,7 +9,8 @@ export interface UiMessage {
   // Reasoning output from thinking models; shown separately and never sent back as history.
   thinking?: string
   status: MessageStatus
-  error?: { message: string; retryable: boolean }
+  // `code` is the stable API error code, used to show a translated message.
+  error?: { code: string; message: string; retryable: boolean }
   truncated?: boolean
 }
 
@@ -24,7 +25,7 @@ export type ChatAction =
   | { type: 'token'; id: string; content: string }
   | { type: 'done'; id: string; truncated: boolean }
   | { type: 'stopped'; id: string }
-  | { type: 'failed'; id: string; message: string; retryable: boolean }
+  | { type: 'failed'; id: string; code: string; message: string; retryable: boolean }
   | { type: 'reset' }
 
 export const initialChatState: ChatState = { messages: [] }
@@ -72,7 +73,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'failed':
       return updateMessage(state, action.id, {
         status: 'error',
-        error: { message: action.message, retryable: action.retryable },
+        error: { code: action.code, message: action.message, retryable: action.retryable },
       })
     case 'reset':
       return initialChatState

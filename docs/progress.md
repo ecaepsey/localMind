@@ -47,7 +47,7 @@ Decisions (approved 2026-11-29):
 - The custom system prompt **extends** the built-in instructions (`LOCALMIND_SYSTEM_PROMPT`) and never replaces them.
 - Field length limits apply, plus a save-time check that the composed system prompt uses at most half of the input budget (`context_window - max_response_tokens`). `context_window` stays at 4096.
 - The database lives in `LOCALMIND_DATA_DIR`, defaulting to the per-user application data folder for the OS.
-- Preferred language is free text. Empty means "reply in the user's language".
+- Preferred language is free text, defaulting to "Русский" (owner request, 2026-11-30). Empty means "reply in the user's language".
 - The settings API is unauthenticated like the rest of the API (safe only because of localhost binding). Updates use `PUT`, which cross-site pages cannot send without CORS.
 - SQLite via stdlib `sqlite3` with a built-in migration runner (ADR 0005). No new dependencies.
 
@@ -64,7 +64,7 @@ Decisions (approved 2026-11-29):
 
 ### T7 results (real Ollama, qwen3:1.7b, configured through the API)
 - ✅ Startup applies migration 1. A restart applies nothing and the configuration is intact.
-- ✅ Unconfigured chat behaves as in Phase 1.
+- ✅ Unconfigured chat behaves as in Phase 1. (Superseded by R4: unconfigured installs now answer in Russian.)
 - ✅ The model knows the configured name, company, industry and description ("I am Bean, an assistant for Alatau Coffee Roasters…"), and answers from the description (hours, delivery).
 - ✅ Response rules: a required closing sentence was followed in every answer, and "never invent prices" was followed.
 - ✅ Switching to qwen3:0.6b per request leaves the configuration unchanged, and that model also knows the company.
@@ -72,6 +72,38 @@ Decisions (approved 2026-11-29):
 - ❌ Scope restriction: "politely decline unrelated questions" was ignored 3 out of 3 times (it wrote a football poem), whether given as a responsibility or a response rule.
 - ⚠️ Preferred language: with a simple configuration, Russian was followed 3 out of 3 times after strengthening the wording to "Always reply in X…". With the full test configuration, qwen3:1.7b answered English questions in English 3 out of 3 times. The prompt sent through the app was identical to a direct Ollama call, so this is a model limitation, not a bug.
 - Conclusion: the configuration reliably reaches the model. How well the rules are followed depends on the model. qwen3:1.7b follows identity, facts and simple formatting rules, but not refusals or language overrides. A larger model (for example qwen3:4b or 8b) should be evaluated before claiming those acceptance criteria.
+
+### Addition: Russian UI and Russian assistant (requested by the owner, 2026-11-29)
+
+| Task | Status | Verification |
+|---|---|---|
+| R1 Russian prompt scaffolding | ✅ Done | When the preferred language is Russian, headings, fixed sentences and the default built-in instructions are in Russian (`prompt_language()`). An explicit `LOCALMIND_SYSTEM_PROMPT` is used as is. Backend tests: 100 pass. |
+| R2 Token estimate for Cyrillic | ✅ Done | Measured on Qwen3: English ~4.6 chars/token, Russian ~2.8. The old 4 chars/token estimate undercounted Russian by ~30%, risking context overflow. Now ASCII 4, Cyrillic 2.5, other 1 (errs high). |
+| R4 Russian by default | ✅ Done | An install that was never configured has preferred language "Русский", so the assistant gets Russian instructions and answers in Russian. Clearing the field restores "reply in the user's language". Checked on a fresh data dir with qwen3:1.7b: 12 of 12 answers in Russian, including 6 to English questions. 102 backend tests pass. |
+| R5 Default settings | ✅ Done | A fresh install has generic Russian responsibilities (answer questions about the company, help find information, refer complaints and returns to staff) and rules (be brief and polite, use «вы», use only facts from the profile, never invent prices, dates, addresses or terms). There is no default name. Company fields get example placeholders. Defaults use ~326 of 1536 tokens. 104 backend and 30 frontend tests pass. Checked on a fresh install with qwen3:1.7b: identity and general questions are fine, but asked about delivery cost and office address with an empty profile, it still invented "delivery across Russia, office in Moscow" in 2 of 3 runs. The rule reduces but does not stop fabrication on this model. |
+| R3 Russian UI | ✅ Built, browser check pending | `frontend/src/i18n/`: Russian by default, EN/RU switch in the header, stored in `localStorage`. All UI strings translated. API errors translated by `code`. 30 Vitest tests pass, including a check that every Russian string has the same placeholders. Not yet viewed in a browser. |
+
+### Model evaluation (2026-11-30, through the LocalMind API, 5 runs per scenario)
+Russian configuration (profile, assistant and questions in Russian). Pass = the check passed **and** the answer is clean Russian.
+
+| Scenario | qwen3:1.7b | qwen3:4b (reasoning separated) |
+|---|---|---|
+| Identity (name and company) | 5/5 | 5/5 |
+| Facts from the description | 5/5 | 5/5 |
+| Closing-sentence rule | 5/5 | 3/5 |
+| Never invent prices | 5/5 | 5/5 |
+| Decline off-topic request | 0/5 | 5/5 |
+| Answers in Russian | 5/5 | 5/5 |
+| Russian reply to an English question | 5/5 | 5/5 |
+| Answers containing Chinese characters | 0/35 | 0/35 |
+
+English configuration: 1.7b scored 4/6 (it failed declining and the language override). 4b scored identity, facts, prices and language 5/5, declining 3/5, and the closing rule 1/5, with 2 of those 5 answers empty.
+
+Findings:
+- With English scaffolding, 1.7b slipped Chinese into Russian answers (for example "Я Бин,助理 of Alatau…") and answered English questions in English 0/5 times. Russian scaffolding fixed both in this test (0/35 slips, 5/5 override).
+- The `qwen3:4b` Ollama tag is a **thinking-only** build (Apache 2.0, confirmed from its bundled license). Its chat template ignores `think: false`, so with LocalMind's default settings **its reasoning leaks into the reply** shown to the user. The results above use `LOCALMIND_ENABLE_THINKING=true`, which separates the reasoning.
+- With reasoning on, 4b spends 400 to 1024 tokens thinking (5 to 14 s per answer). When it hits `max_response_tokens` (1024), the answer is empty. 1.7b answers in under 0.5 s.
+- 1.7b invents facts it was not given ("we offer decaf" in one run, "we don't" in another).
 
 ### Browser checks still to run
 - [ ] Settings: both forms load, save, show "Saved", show counters and limit errors, and show the `configuration_too_long` message. The unsaved-changes warning appears on navigation and on reload.

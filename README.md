@@ -51,7 +51,7 @@ See [.env.example](.env.example) for the full list. The most useful ones:
 - `LOCALMIND_PORT` sets the port (default `8080`).
 - `LOCALMIND_DATA_DIR` sets where the database is stored (default: the OS user data folder, for example `~/Library/Application Support/LocalMind` on macOS).
 
-The business profile and assistant (name, responsibilities, response rules, custom prompt) are configured on the **Settings** page at http://127.0.0.1:8080/settings. Changes apply to the next message.
+The business profile and assistant (name, responsibilities, response rules, custom prompt) are configured on the **Settings** page at http://127.0.0.1:8080/settings. Changes apply to the next message. Out of the box the assistant and the interface are in Russian. Set another preferred language in Settings, or switch the interface with the EN/RU selector.
 
 ## Testing
 

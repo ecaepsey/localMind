@@ -29,7 +29,7 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 ### Chat streaming flow
 
 1. `POST /api/v1/chat/stream` validates the request. Only `user`/`assistant` roles are allowed, and the last message must be `user`.
-2. `ChatService` reads the business profile and assistant configuration from SQLite on every request, so saved changes apply to the next message without a restart. `PromptBuilder` composes the system message in this order: the built-in instructions (`LOCALMIND_SYSTEM_PROMPT`), identity, business, responsibilities, response rules, language, the custom system prompt, then context sections. Context sections are the extension point for future RAG results and tool descriptions. Empty sections are left out. The builder then keeps the most recent history that fits within `context_window - max_response_tokens` and always keeps the current message. Tokens are estimated at about 4 characters per token.
+2. `ChatService` reads the business profile and assistant configuration from SQLite on every request, so saved changes apply to the next message without a restart. `PromptBuilder` composes the system message in this order: the built-in instructions (`LOCALMIND_SYSTEM_PROMPT`), identity, business, responsibilities, response rules, language, the custom system prompt, then context sections. Context sections are the extension point for future RAG results and tool descriptions. Empty sections are left out. The scaffolding (headings, fixed sentences and the default built-in instructions) is written in Russian when the preferred language is Russian, and in English otherwise, because small models follow a language much more reliably when the whole prompt uses it. An explicit `LOCALMIND_SYSTEM_PROMPT` is used as is in every language. The builder then keeps the most recent history that fits within `context_window - max_response_tokens` and always keeps the current message. Tokens are estimated per script: ASCII at 4 characters per token, Cyrillic at 2.5, and other characters at 1. Measured on Qwen3, English averages about 4.6 and Russian about 2.8, so the estimate errs high.
 3. The router pulls the **first** stream item before responding. If the runtime is down, the model is missing, or generation fails immediately, the client gets a proper HTTP status (503/404/502) with the error envelope.
 4. The remaining items are encoded as SSE: `start`, then `thinking`* and `token`*, then `done` or `error`. `thinking` events are sent only when `LOCALMIND_ENABLE_THINKING=true`. The UI shows them in a collapsible "Thinking" section, and they are never sent back as conversation history.
 5. When the client disconnects (the Stop button), Starlette cancels the response generator. Closing it closes the provider generator, which closes the HTTP stream to Ollama and stops generation.
@@ -39,6 +39,7 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 - Stored in `localmind.db` in `LOCALMIND_DATA_DIR`. The default is the OS user data folder: `~/Library/Application Support/LocalMind`, `%LOCALAPPDATA%\LocalMind`, or `$XDG_DATA_HOME/localmind`.
 - `GET`/`PUT /api/v1/business-profile` and `GET`/`PUT /api/v1/assistant`. A `PUT` is a full replacement. Strings are trimmed and length-limited.
 - A save is rejected with `configuration_too_long` (422) if the composed system message would use more than half of `context_window - max_response_tokens`, so the conversation always keeps room.
+- An install that was never configured uses preferred language "Русский" and generic Russian responsibilities and response rules (`DEFAULT_*` in `modules/assistant/models.py`). Unsaved settings read as these defaults; once saved, the stored values are used, even if empty.
 - The configuration has no link to the model, so changing `LOCALMIND_DEFAULT_MODEL` or the per-request `model` never changes it.
 
 ### Error envelope
@@ -55,6 +56,7 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 | `lib/sse.ts` | Incremental SSE parser (`EventSource` cannot POST). |
 | `features/chat/` | Reducer-based chat state, `useChat` hook (streaming, stop, retry), UI components. |
 | `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
+| `i18n/` | UI translations (Russian default, English), `I18nProvider` and `useI18n`, with the choice stored in `localStorage`. API errors are translated by their stable `code`. English shows the server's message, which can be more specific. |
 | `lib/navigation.ts` | Minimal `pushState` routing (`/` and `/settings`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 

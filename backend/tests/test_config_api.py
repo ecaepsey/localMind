@@ -5,13 +5,14 @@ from fastapi.testclient import TestClient
 
 from localmind.core.config import Settings
 from localmind.main import create_app
+from localmind.modules.assistant.models import DEFAULT_RESPONSE_RULES, DEFAULT_RESPONSIBILITIES
 from localmind.providers.fake import FakeProvider
 
 PROFILE = {
     "company_name": "Acme Dental",
     "industry": "Healthcare",
     "description": "A family dental clinic.",
-    "preferred_language": "Russian",
+    "preferred_language": "English",
 }
 ASSISTANT = {
     "name": "Aida",
@@ -19,13 +20,24 @@ ASSISTANT = {
     "responsibilities": ["Answer questions about opening hours"],
     "response_rules": ["Never give a medical diagnosis"],
 }
-EMPTY_PROFILE = {"company_name": "", "industry": "", "description": "", "preferred_language": ""}
-EMPTY_ASSISTANT = {"name": "", "system_prompt": "", "responsibilities": [], "response_rules": []}
+# What an install that was never configured returns: a Russian-language assistant.
+DEFAULT_PROFILE = {
+    "company_name": "",
+    "industry": "",
+    "description": "",
+    "preferred_language": "Русский",
+}
+DEFAULT_ASSISTANT = {
+    "name": "",
+    "system_prompt": "",
+    "responsibilities": list(DEFAULT_RESPONSIBILITIES),
+    "response_rules": list(DEFAULT_RESPONSE_RULES),
+}
 
 
 def test_unsaved_configuration_reads_as_empty(client: TestClient) -> None:
-    assert client.get("/api/v1/business-profile").json() == EMPTY_PROFILE
-    assert client.get("/api/v1/assistant").json() == EMPTY_ASSISTANT
+    assert client.get("/api/v1/business-profile").json() == DEFAULT_PROFILE
+    assert client.get("/api/v1/assistant").json() == DEFAULT_ASSISTANT
 
 
 def test_business_profile_round_trip(client: TestClient) -> None:
@@ -69,7 +81,7 @@ def test_invalid_configuration_rejected_and_not_saved(
     client: TestClient, path: str, body: dict[str, object]
 ) -> None:
     assert client.put(path, json=body).status_code == 422
-    assert client.get(path).json() in (EMPTY_PROFILE, EMPTY_ASSISTANT)
+    assert client.get(path).json() in (DEFAULT_PROFILE, DEFAULT_ASSISTANT)
 
 
 def test_limits_count_characters_after_trimming(client: TestClient) -> None:
@@ -84,10 +96,11 @@ def test_configuration_too_long_for_context_rejected(client: TestClient) -> None
     error = response.json()["error"]
     assert error["code"] == "configuration_too_long"
     assert error["retryable"] is False
-    assert client.get("/api/v1/assistant").json() == EMPTY_ASSISTANT
+    assert client.get("/api/v1/assistant").json() == DEFAULT_ASSISTANT
 
 
 def test_size_check_combines_profile_and_assistant(client: TestClient) -> None:
+    assert client.put("/api/v1/assistant", json=ASSISTANT).status_code == 200
     profile = {**PROFILE, "description": "d" * 900}
     assert client.put("/api/v1/business-profile", json=profile).status_code == 200
     response = client.put("/api/v1/assistant", json={**ASSISTANT, "system_prompt": "x" * 900})
@@ -102,7 +115,7 @@ def test_json_sent_as_text_plain_is_rejected(client: TestClient) -> None:
         headers={"Content-Type": "text/plain"},
     )
     assert response.status_code == 422
-    assert client.get("/api/v1/business-profile").json() == EMPTY_PROFILE
+    assert client.get("/api/v1/business-profile").json() == DEFAULT_PROFILE
 
 
 def test_configuration_survives_app_restart(settings: Settings) -> None:
@@ -128,7 +141,34 @@ def test_configuration_saved_through_api_reaches_the_model(
         "A family dental clinic.",
         "- Answer questions about opening hours",
         "- Never give a medical diagnosis",
-        "Always reply in Russian",
+        "Always reply in English",
         "Be warm.",
     ):
         assert expected in system
+
+
+def test_russian_profile_switches_prompt_to_russian(client: TestClient, fake: FakeProvider) -> None:
+    client.put("/api/v1/business-profile", json={**PROFILE, "preferred_language": "Русский"})
+    client.put("/api/v1/assistant", json={**ASSISTANT, "name": "Бин"})
+    client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Привет"}]})
+    system = fake.calls[0].messages[0].content
+    assert "## Компания\nТы — ассистент компании Acme Dental." in system
+    assert "Тебя зовут Бин." in system
+    assert "Всегда отвечай на русском языке" in system
+
+
+def test_preferred_language_can_be_cleared(client: TestClient, fake: FakeProvider) -> None:
+    saved = client.put(
+        "/api/v1/business-profile", json={**DEFAULT_PROFILE, "preferred_language": ""}
+    )
+    assert saved.json()["preferred_language"] == ""
+    client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Hi"}]})
+    system = fake.calls[0].messages[0].content
+    assert "## Язык" not in system
+    assert "## Language" not in system
+
+
+def test_defaults_can_be_replaced_with_empty_lists(client: TestClient) -> None:
+    body = {**DEFAULT_ASSISTANT, "responsibilities": [], "response_rules": []}
+    assert client.put("/api/v1/assistant", json=body).status_code == 200
+    assert client.get("/api/v1/assistant").json() == body

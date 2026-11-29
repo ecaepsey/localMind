@@ -3,11 +3,14 @@ import { StatusBadge } from './components/StatusBadge'
 import { ChatView } from './features/chat/ChatView'
 import { useChat } from './features/chat/useChat'
 import { SettingsPage } from './features/settings/SettingsPage'
+import { useI18n } from './i18n/context'
+import { LOCALES, isLocale } from './i18n/translate'
 import { navigate, usePathname } from './lib/navigation'
 
 const SETTINGS_PATH = '/settings'
 
 export default function App() {
+  const { t, locale, setLocale } = useI18n()
   const chat = useChat()
   const path = usePathname()
   const onSettings = path === SETTINGS_PATH
@@ -17,7 +20,7 @@ export default function App() {
   }, [])
 
   const go = (target: string) => {
-    if (settingsDirty.current && !window.confirm('Discard unsaved settings changes?')) return
+    if (settingsDirty.current && !window.confirm(t('nav.discardChanges'))) return
     navigate(target)
   }
 
@@ -28,19 +31,31 @@ export default function App() {
         <StatusBadge />
         <nav className="ml-auto flex items-center gap-1 text-sm">
           <NavLink active={!onSettings} onClick={() => go('/')}>
-            Chat
+            {t('nav.chat')}
           </NavLink>
           <NavLink active={onSettings} onClick={() => go(SETTINGS_PATH)}>
-            Settings
+            {t('nav.settings')}
           </NavLink>
         </nav>
+        <select
+          value={locale}
+          onChange={(e) => isLocale(e.target.value) && setLocale(e.target.value)}
+          aria-label={t('nav.language')}
+          className="rounded-lg border border-slate-300 bg-transparent px-2 py-1.5 text-sm dark:border-slate-700"
+        >
+          {LOCALES.map((l) => (
+            <option key={l} value={l}>
+              {l.toUpperCase()}
+            </option>
+          ))}
+        </select>
         {!onSettings && (
           <button
             onClick={chat.reset}
             disabled={chat.messages.length === 0}
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
           >
-            New conversation
+            {t('chat.new')}
           </button>
         )}
       </header>

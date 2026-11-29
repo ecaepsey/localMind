@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useI18n } from '../../i18n/context'
 
 interface Props {
   streaming: boolean
@@ -7,6 +8,7 @@ interface Props {
 }
 
 export function Composer({ streaming, onSend, onStop }: Props) {
+  const { t } = useI18n()
   const [text, setText] = useState('')
 
   const submit = (event?: FormEvent) => {
@@ -33,8 +35,8 @@ export function Composer({ streaming, onSend, onStop }: Props) {
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         rows={1}
-        placeholder="Message LocalMind…"
-        aria-label="Message"
+        placeholder={t('composer.placeholder')}
+        aria-label={t('composer.label')}
         className="max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2 py-2 outline-none [field-sizing:content]"
       />
       {streaming ? (
@@ -43,7 +45,7 @@ export function Composer({ streaming, onSend, onStop }: Props) {
           onClick={onStop}
           className="rounded-xl bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 dark:bg-slate-200 dark:text-slate-900"
         >
-          Stop
+          {t('composer.stop')}
         </button>
       ) : (
         <button
@@ -51,7 +53,7 @@ export function Composer({ streaming, onSend, onStop }: Props) {
           disabled={!text.trim()}
           className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
         >
-          Send
+          {t('composer.send')}
         </button>
       )}
     </form>

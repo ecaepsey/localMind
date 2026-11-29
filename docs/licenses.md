@@ -29,5 +29,5 @@ Build-only tools (Vite, TypeScript, ESLint, Vitest, pytest, ruff, mypy) are not 
 | Component | License | Notes |
 |---|---|---|
 | Ollama | MIT | Will be redistributed by the installer (Phase 4). |
-| Qwen3 (0.6B–32B dense) | Apache 2.0 | Default family. Confirm on each model card. |
+| Qwen3 (0.6B–32B dense) | Apache 2.0 | Default family. Confirm on each model card. Verified from the bundled license in Ollama: `qwen3:0.6b`, `qwen3:1.7b`, `qwen3:4b` (2026-11-30). |
 | Qwen2.5-3B | Qwen Research License | **Not for commercial use. Do not ship.** |

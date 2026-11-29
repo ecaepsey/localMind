@@ -45,7 +45,10 @@ select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "RUF"]
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S"]
+# RUF001 flags Cyrillic look-alike letters; these files contain intentional Russian text.
+"tests/**" = ["S", "RUF001"]
+"src/localmind/modules/chat/prompt.py" = ["RUF001"]
+"src/localmind/modules/assistant/models.py" = ["RUF001"]
 
 [tool.mypy]
 strict = true

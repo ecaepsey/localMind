@@ -44,7 +44,7 @@ describe('chatReducer', () => {
 
   it('retry replaces the failed reply with a fresh placeholder', () => {
     let state = sent()
-    state = chatReducer(state, { type: 'failed', id: 'a1', message: 'down', retryable: true })
+    state = chatReducer(state, { type: 'failed', id: 'a1', code: 'ai_runtime_unavailable', message: 'down', retryable: true })
     state = chatReducer(state, { type: 'retry', assistantId: 'a2' })
     expect(state.messages.map((m) => [m.id, m.status])).toEqual([
       ['u1', 'complete'],
@@ -68,7 +68,7 @@ describe('historyForRequest', () => {
       { role: 'assistant', content: 'partial' },
       { role: 'user', content: 'Again' },
     ])
-    state = chatReducer(state, { type: 'failed', id: 'a2', message: 'x', retryable: true })
+    state = chatReducer(state, { type: 'failed', id: 'a2', code: 'generation_failed', message: 'x', retryable: true })
     expect(historyForRequest(state.messages).at(-1)).toEqual({ role: 'user', content: 'Again' })
   })
 

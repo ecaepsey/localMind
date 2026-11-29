@@ -28,7 +28,13 @@ export function useChat() {
           break
         case 'error':
           finished = true
-          dispatch({ type: 'failed', id: assistantId, message: event.message, retryable: event.retryable })
+          dispatch({
+            type: 'failed',
+            id: assistantId,
+            code: event.code,
+            message: event.message,
+            retryable: event.retryable,
+          })
           break
       }
     }
@@ -38,6 +44,7 @@ export function useChat() {
         dispatch({
           type: 'failed',
           id: assistantId,
+          code: 'stream_incomplete',
           message: 'The response ended unexpectedly.',
           retryable: true,
         })
@@ -46,9 +53,9 @@ export function useChat() {
       if (controller.signal.aborted) {
         dispatch({ type: 'stopped', id: assistantId })
       } else if (err instanceof ApiError) {
-        dispatch({ type: 'failed', id: assistantId, message: err.message, retryable: err.retryable })
+        dispatch({ type: 'failed', id: assistantId, code: err.code, message: err.message, retryable: err.retryable })
       } else {
-        dispatch({ type: 'failed', id: assistantId, message: 'Unexpected error.', retryable: true })
+        dispatch({ type: 'failed', id: assistantId, code: 'unexpected', message: 'Unexpected error.', retryable: true })
       }
     } finally {
       if (abortRef.current === controller) abortRef.current = null

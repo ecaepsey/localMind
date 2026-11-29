@@ -115,6 +115,6 @@ export async function streamChat(
     }
   } catch (err) {
     if (signal.aborted) throw err
-    throw new ApiError('network_error', 'The connection to the server was lost.', true)
+    throw new ApiError('connection_lost', 'The connection to the server was lost.', true)
   }
 }

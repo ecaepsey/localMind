@@ -1,7 +1,15 @@
 import type { AssistantConfig, BusinessProfile } from '../../api/types'
+import type { MessageKey } from '../../i18n/messages'
+import type { Params } from '../../i18n/translate'
 import { LIMITS } from './limits'
 
-export type FieldErrors<T> = Partial<Record<keyof T, string>>
+/** A validation message, translated when rendered. */
+export interface FieldError {
+  key: MessageKey
+  params: Params
+}
+
+export type FieldErrors<T> = Partial<Record<keyof T, FieldError>>
 
 /** Assistant form state: list fields are edited as text, one item per line. */
 export interface AssistantDraft {
@@ -53,18 +61,20 @@ export function fromProfileDraft(draft: BusinessProfile): BusinessProfile {
   }
 }
 
-function tooLong(value: string, max: number): string | undefined {
+function tooLong(value: string, max: number): FieldError | undefined {
   const length = value.trim().length
-  return length > max ? `Too long: ${length} of ${max} characters.` : undefined
+  return length > max ? { key: 'validation.tooLong', params: { length, max } } : undefined
 }
 
-function listError(text: string): string | undefined {
+function listError(text: string): FieldError | undefined {
   const items = linesToList(text)
   if (items.length > LIMITS.listItems) {
-    return `Too many lines: ${items.length} of ${LIMITS.listItems}.`
+    return { key: 'validation.tooManyLines', params: { count: items.length, max: LIMITS.listItems } }
   }
   const index = items.findIndex((item) => item.length > LIMITS.listItem)
-  if (index !== -1) return `Line ${index + 1} is longer than ${LIMITS.listItem} characters.`
+  if (index !== -1) {
+    return { key: 'validation.lineTooLong', params: { line: index + 1, max: LIMITS.listItem } }
+  }
   return undefined
 }
 

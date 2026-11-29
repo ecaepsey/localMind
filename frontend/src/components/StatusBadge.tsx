@@ -1,20 +1,22 @@
 import { useEffect, useState } from 'react'
 import { getHealth } from '../api/client'
 import type { HealthResponse } from '../api/types'
+import { useI18n } from '../i18n/context'
+import type { MessageKey } from '../i18n/messages'
 
 const POLL_INTERVAL_MS = 10_000
 
-type Status = { tone: 'ok' | 'warn' | 'error' | 'pending'; label: string }
+type Status = { tone: 'ok' | 'warn' | 'error' | 'pending'; label: MessageKey | null; text?: string; model?: string }
 
 function describe(health: HealthResponse | null, failed: boolean): Status {
-  if (failed) return { tone: 'error', label: 'Server unreachable' }
-  if (!health) return { tone: 'pending', label: 'Checking…' }
+  if (failed) return { tone: 'error', label: 'status.unreachable' }
+  if (!health) return { tone: 'pending', label: 'status.checking' }
   const { ai_runtime, active_model } = health.components
-  if (ai_runtime.status !== 'ok') return { tone: 'error', label: 'AI runtime offline' }
+  if (ai_runtime.status !== 'ok') return { tone: 'error', label: 'status.runtimeOffline' }
   if (active_model.status === 'not_installed') {
-    return { tone: 'warn', label: `Model ${active_model.name} not installed` }
+    return { tone: 'warn', label: 'status.modelMissing', model: active_model.name }
   }
-  return { tone: 'ok', label: active_model.name }
+  return { tone: 'ok', label: null, text: active_model.name }
 }
 
 const DOT: Record<Status['tone'], string> = {
@@ -25,6 +27,7 @@ const DOT: Record<Status['tone'], string> = {
 }
 
 export function StatusBadge() {
+  const { t } = useI18n()
   const [health, setHealth] = useState<HealthResponse | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -53,7 +56,7 @@ export function StatusBadge() {
       title={health ? `LocalMind ${health.version}` : undefined}
     >
       <span className={`size-2 rounded-full ${DOT[status.tone]}`} />
-      {status.label}
+      {status.label ? t(status.label, { model: status.model ?? '' }) : status.text}
     </span>
   )
 }

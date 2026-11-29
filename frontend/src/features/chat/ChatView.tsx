@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { useI18n } from '../../i18n/context'
 import { Composer } from './Composer'
 import { MessageItem } from './MessageItem'
 import type { UiMessage } from './state'
@@ -12,6 +13,7 @@ interface Props {
 }
 
 export function ChatView({ messages, streaming, onSend, onStop, onRetry }: Props) {
+  const { t } = useI18n()
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -25,9 +27,9 @@ export function ChatView({ messages, streaming, onSend, onStop, onRetry }: Props
           {messages.length === 0 ? (
             <div className="mt-24 text-center text-slate-500 dark:text-slate-400">
               <h2 className="text-xl font-semibold text-slate-800 dark:text-slate-100">
-                How can I help?
+                {t('chat.emptyTitle')}
               </h2>
-              <p className="mt-2 text-sm">Your conversation stays on this computer.</p>
+              <p className="mt-2 text-sm">{t('chat.emptySubtitle')}</p>
             </div>
           ) : (
             messages.map((m, i) => (

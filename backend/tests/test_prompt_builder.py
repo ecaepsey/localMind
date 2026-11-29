@@ -2,17 +2,24 @@ import pytest
 
 from localmind.core.errors import AppError
 from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
-from localmind.modules.chat.prompt import PromptBuilder, PromptSection, estimate_tokens
+from localmind.modules.chat.prompt import (
+    PromptBuilder,
+    PromptSection,
+    estimate_tokens,
+    prompt_language,
+)
 from localmind.providers.base import ChatMessage
 
 BASE = "You are LocalMind."
-EMPTY_PROFILE = BusinessProfile()
-EMPTY_ASSISTANT = AssistantConfiguration()
+# No preferred language at all; the default profile is Russian (see the test below).
+EMPTY_PROFILE = BusinessProfile(preferred_language="")
+# No duties or rules at all; the default assistant has generic Russian ones.
+EMPTY_ASSISTANT = AssistantConfiguration(responsibilities=(), response_rules=())
 PROFILE = BusinessProfile(
     company_name="Acme Dental",
     industry="Healthcare",
     description="A family dental clinic.",
-    preferred_language="Russian",
+    preferred_language="English",
 )
 ASSISTANT = AssistantConfiguration(
     name="Aida",
@@ -53,7 +60,7 @@ def test_full_system_prompt_layout() -> None:
         "- Never give a medical diagnosis\n"
         "- Keep answers short\n\n"
         "## Language\n"
-        "Always reply in Russian, even when the user writes in another language. "
+        "Always reply in English, even when the user writes in another language. "
         "Switch languages only if the user explicitly asks you to.\n\n"
         "## Additional instructions\n"
         "Be warm."
@@ -62,7 +69,8 @@ def test_full_system_prompt_layout() -> None:
 
 def test_partial_configuration_omits_empty_sections() -> None:
     prompt = builder().system_prompt(
-        BusinessProfile(industry="Logistics"), AssistantConfiguration(response_rules=("Be brief",))
+        BusinessProfile(industry="Logistics", preferred_language=""),
+        AssistantConfiguration(responsibilities=(), response_rules=("Be brief",)),
     )
     assert prompt == (
         "You are LocalMind.\n\n"
@@ -126,3 +134,97 @@ def test_message_that_cannot_fit_is_rejected() -> None:
 
 def test_max_system_prompt_tokens_is_half_the_input_budget() -> None:
     assert builder(context_window=4096, max_response_tokens=1024).max_system_prompt_tokens == 1536
+
+
+RU_PROFILE = BusinessProfile(
+    company_name="Alatau Coffee",
+    industry="Кофейни",
+    description="Обжариваем кофе в Алматы.",
+    preferred_language="Русский",
+)
+RU_ASSISTANT = AssistantConfiguration(
+    name="Бин",
+    system_prompt="Будь дружелюбным.",
+    responsibilities=("Отвечать о кофе",),
+    response_rules=("Не придумывай цены",),
+)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("Русский", "ru"),
+        ("русский язык", "ru"),
+        ("Russian", "ru"),
+        (" ru ", "ru"),
+        ("English", "en"),
+        ("Kazakh", "en"),
+        ("", "en"),
+    ],
+)
+def test_prompt_language(value: str, expected: str) -> None:
+    assert prompt_language(value) == expected
+
+
+def test_russian_preferred_language_uses_russian_scaffolding() -> None:
+    assert builder().system_prompt(RU_PROFILE, RU_ASSISTANT) == (
+        "You are LocalMind.\n\n"
+        "## Кто ты\n"
+        "Тебя зовут Бин. Когда тебя спрашивают, кто ты, представляйся как Бин. "
+        "LocalMind — это только платформа, на которой ты работаешь.\n\n"
+        "## Компания\n"
+        "Ты — ассистент компании Alatau Coffee.\n"
+        "Сфера деятельности: Кофейни\n"
+        "О компании:\n"
+        "Обжариваем кофе в Алматы.\n\n"
+        "## Твои обязанности\n"
+        "- Отвечать о кофе\n\n"
+        "## Правила ответов (соблюдай их всегда)\n"
+        "- Не придумывай цены\n\n"
+        "## Язык\n"
+        "Всегда отвечай на русском языке, даже если пользователь пишет на другом языке. "
+        "Переходи на другой язык, только если пользователь явно об этом попросит.\n\n"
+        "## Дополнительные инструкции\n"
+        "Будь дружелюбным."
+    )
+
+
+def test_default_built_in_instructions_follow_prompt_language() -> None:
+    default = PromptBuilder(None, context_window=4096, max_response_tokens=1024)
+    assert default.system_prompt(EMPTY_PROFILE, EMPTY_ASSISTANT).startswith("You are LocalMind,")
+    russian = default.system_prompt(BusinessProfile(preferred_language="Русский"), EMPTY_ASSISTANT)
+    assert russian.startswith("Ты — LocalMind,")
+
+
+def test_configured_built_in_instructions_are_used_in_every_language() -> None:
+    assert builder().system_prompt(RU_PROFILE, EMPTY_ASSISTANT).startswith(BASE)
+
+
+def test_braces_in_configuration_are_kept_literally() -> None:
+    profile = BusinessProfile(company_name="{name} Inc", preferred_language="")
+    prompt = builder().system_prompt(profile, EMPTY_ASSISTANT)
+    assert "You are the assistant of {name} Inc." in prompt
+
+
+def test_token_estimate_counts_cyrillic_more_densely_than_ascii() -> None:
+    # Measured on Qwen3: ~4.6 chars/token for English, ~2.8 for Russian.
+    assert estimate_tokens("a" * 400) == 100 + 4
+    assert estimate_tokens("я" * 400) == 160 + 4
+    assert estimate_tokens("学" * 10) == 10 + 4
+
+
+def test_default_profile_makes_a_russian_assistant() -> None:
+    default = PromptBuilder(None, context_window=4096, max_response_tokens=1024)
+    prompt = default.system_prompt(BusinessProfile(), EMPTY_ASSISTANT)
+    assert prompt.startswith("Ты — LocalMind,")
+    assert prompt.endswith(
+        "## Язык\nВсегда отвечай на русском языке, даже если пользователь пишет на другом языке. "
+        "Переходи на другой язык, только если пользователь явно об этом попросит."
+    )
+
+
+def test_default_assistant_brings_generic_duties_and_rules() -> None:
+    prompt = builder().system_prompt(BusinessProfile(), AssistantConfiguration())
+    assert "## Твои обязанности\n- Отвечать на вопросы клиентов и сотрудников о компании" in prompt
+    assert "- Никогда не придумывай цены, сроки, адреса и условия" in prompt
+    assert "## Кто ты" not in prompt  # no default name; the built-in instructions name LocalMind

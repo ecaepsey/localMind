@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../../api/client'
+import type { MessageKey } from '../../i18n/messages'
 import type { FieldErrors } from './form'
 
 interface Options<Value, Draft> {
@@ -12,13 +13,26 @@ interface Options<Value, Draft> {
 
 type Status = 'loading' | 'ready' | 'saving' | 'load-error'
 
+/** An API error (shown by its code) or, for non-API failures, a fallback message key. */
+export interface FormError {
+  code: string
+  message: string
+  fallback: MessageKey
+}
+
+function toFormError(err: unknown, fallback: MessageKey): FormError {
+  return err instanceof ApiError
+    ? { code: err.code, message: err.message, fallback }
+    : { code: '', message: '', fallback }
+}
+
 /** Load, edit, validate and save one configuration resource. */
 export function useSettingsForm<Value, Draft extends object>(options: Options<Value, Draft>) {
   const { load, save, toDraft, fromDraft, validate } = options
   const [status, setStatus] = useState<Status>('loading')
   const [saved, setSaved] = useState<Draft | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<FormError | null>(null)
   const [justSaved, setJustSaved] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
@@ -35,7 +49,7 @@ export function useSettingsForm<Value, Draft extends object>(options: Options<Va
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
-        setError(err instanceof ApiError ? err.message : 'Could not load the settings.')
+        setError(toFormError(err, 'settings.loadFailed'))
         setStatus('load-error')
       })
     return () => controller.abort()
@@ -59,7 +73,7 @@ export function useSettingsForm<Value, Draft extends object>(options: Options<Va
       setDraft(stored)
       setJustSaved(true)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not save the settings.')
+      setError(toFormError(err, 'settings.saveFailed'))
     } finally {
       setStatus('ready')
     }

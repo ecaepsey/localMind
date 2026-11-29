@@ -40,14 +40,20 @@ describe('validation', () => {
   it('reports fields over their limit', () => {
     const errors = validateProfile({ ...PROFILE, description: 'x'.repeat(LIMITS.description + 1) })
     expect(Object.keys(errors)).toEqual(['description'])
-    expect(errors.description).toContain(`${LIMITS.description + 1} of ${LIMITS.description}`)
+    expect(errors.description).toEqual({
+      key: 'validation.tooLong',
+      params: { length: LIMITS.description + 1, max: LIMITS.description },
+    })
   })
 
   it('limits the number and length of list lines', () => {
     const many = Array.from({ length: LIMITS.listItems + 1 }, (_, i) => `rule ${i}`).join('\n')
-    expect(validateAssistant({ ...DRAFT, response_rules: many }).response_rules).toContain('Too many lines')
+    expect(validateAssistant({ ...DRAFT, response_rules: many }).response_rules?.key).toBe('validation.tooManyLines')
     const long = `ok\n${'x'.repeat(LIMITS.listItem + 1)}`
-    expect(validateAssistant({ ...DRAFT, responsibilities: long }).responsibilities).toContain('Line 2')
+    expect(validateAssistant({ ...DRAFT, responsibilities: long }).responsibilities).toEqual({
+      key: 'validation.lineTooLong',
+      params: { line: 2, max: LIMITS.listItem },
+    })
     expect(validateAssistant(DRAFT)).toEqual({})
   })
 })
