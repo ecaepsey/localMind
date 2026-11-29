@@ -1,13 +1,22 @@
 import json
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from localmind.core.config import Settings
-from localmind.modules.chat.service import ChatService, estimate_tokens
+from localmind.db import Database
+from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
+from localmind.modules.assistant.repository import ConfigRepository
+from localmind.modules.chat.service import ChatService
 from localmind.modules.chat.sse import sse_events
 from localmind.providers.base import ChatMessage
 from localmind.providers.fake import FakeProvider
+
+
+def repository(client: TestClient) -> ConfigRepository:
+    database: Database = client.app.state.database  # type: ignore[attr-defined]
+    return ConfigRepository(database)
 
 
 def parse_sse(raw: str) -> list[tuple[str, dict[str, object]]]:
@@ -127,23 +136,55 @@ def test_message_exceeding_context_rejected(client: TestClient) -> None:
     assert json.loads(raw)["error"]["code"] == "message_too_long"
 
 
-def test_history_trimmed_to_context_budget(settings: Settings) -> None:
-    service = ChatService(FakeProvider(), settings)
-    # Budget: 1024 - 256 - estimate("SYSTEM") = 763 tokens; each message costs 204.
-    history = [
-        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"{i}" * 800)
-        for i in range(9)
+def test_saved_configuration_applies_to_next_request_without_restart(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    post_chat(client)
+    repo = repository(client)
+    repo.save_business_profile(BusinessProfile(company_name="Acme Dental", industry="Healthcare"))
+    repo.save_assistant(AssistantConfiguration(name="Aida", response_rules=("Be brief",)))
+    post_chat(client)
+
+    before, after = fake.calls[0].messages[0].content, fake.calls[1].messages[0].content
+    assert before == "SYSTEM"
+    assert after.startswith("SYSTEM\n\n")
+    for expected in ("Aida", "Acme Dental", "Industry: Healthcare", "- Be brief"):
+        assert expected in after
+
+
+def test_model_choice_does_not_change_configured_prompt(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    fake.models = ("fake-model:latest", "other-model:latest")
+    repository(client).save_business_profile(BusinessProfile(company_name="Acme Dental"))
+    post_chat(client)
+    post_chat(client, model="other-model:latest")
+    assert [c.model for c in fake.calls] == ["fake-model:latest", "other-model:latest"]
+    assert fake.calls[0].messages == fake.calls[1].messages
+    assert "Acme Dental" in fake.calls[0].messages[0].content
+
+
+def test_conversation_history_is_kept_after_configured_prompt(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    repository(client).save_assistant(AssistantConfiguration(name="Aida"))
+    messages = [
+        {"role": "user", "content": "My name is Zarina."},
+        {"role": "assistant", "content": "Nice to meet you."},
+        {"role": "user", "content": "What is my name?"},
     ]
-    prompt = service.build_prompt(history)
-    assert prompt[0].role == "system"
-    assert prompt[1:] == history[-3:]
-    assert sum(estimate_tokens(m.content) for m in prompt[1:]) <= 763
+    post_chat(client, messages=messages)
+    sent = fake.calls[0].messages
+    assert sent[0].role == "system"
+    assert [(m.role, m.content) for m in sent[1:]] == [(m["role"], m["content"]) for m in messages]
 
 
-async def test_closing_sse_stream_cancels_generation(settings: Settings) -> None:
+async def test_closing_sse_stream_cancels_generation(settings: Settings, tmp_path: Path) -> None:
     fake = FakeProvider(tokens=("a", "b", "c", "d"))
-    service = ChatService(fake, settings)
-    stream = service.stream([ChatMessage(role="user", content="Hi")], "fake-model:latest")
+    database = Database(tmp_path / "localmind.db")
+    database.initialize()
+    service = ChatService(fake, settings, ConfigRepository(database))
+    stream = await service.stream([ChatMessage(role="user", content="Hi")], "fake-model:latest")
     first = await anext(stream)
     events = sse_events(stream, first, stream_id="s1", model="fake-model:latest")
     await anext(events)  # start

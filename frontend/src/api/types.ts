@@ -14,6 +14,22 @@ export interface HealthResponse {
   }
 }
 
+// GET and PUT /business-profile. PUT is a full replacement: send every field.
+export interface BusinessProfile {
+  company_name: string
+  industry: string
+  description: string
+  preferred_language: string
+}
+
+// GET and PUT /assistant. PUT is a full replacement: send every field.
+export interface AssistantConfig {
+  name: string
+  system_prompt: string
+  responsibilities: string[]
+  response_rules: string[]
+}
+
 export interface ChatMessageIn {
   role: 'user' | 'assistant'
   content: string

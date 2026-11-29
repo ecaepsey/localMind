@@ -1,3 +1,5 @@
+import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -34,6 +36,23 @@ class Settings(BaseSettings):
 
     # Directory with the compiled frontend. Defaults to the package's bundled `static/`.
     static_dir: Path | None = None
+    # Directory for the database and other persistent data. Defaults to the OS user data folder.
+    data_dir: Path | None = None
+
+    def resolved_data_dir(self) -> Path:
+        return self.data_dir or default_data_dir()
+
+
+def default_data_dir() -> Path:
+    """Per-user application data folder for the current OS."""
+    home = Path.home()
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA")
+        return Path(base) / "LocalMind" if base else home / "AppData" / "Local" / "LocalMind"
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "LocalMind"
+    base = os.environ.get("XDG_DATA_HOME")
+    return Path(base) / "localmind" if base else home / ".local" / "share" / "localmind"
 
 
 @lru_cache

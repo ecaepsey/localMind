@@ -1,5 +1,12 @@
 import { createSseParser } from '../lib/sse'
-import type { ApiErrorBody, ChatStreamEvent, ChatStreamRequest, HealthResponse } from './types'
+import type {
+  ApiErrorBody,
+  AssistantConfig,
+  BusinessProfile,
+  ChatStreamEvent,
+  ChatStreamRequest,
+  HealthResponse,
+} from './types'
 
 const API_BASE = '/api/v1'
 
@@ -31,10 +38,44 @@ async function toApiError(response: Response): Promise<ApiError> {
   )
 }
 
-export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  const response = await fetch(`${API_BASE}/health`, { signal })
+async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, init)
+  } catch (err) {
+    if (init.signal?.aborted) throw err
+    throw new ApiError('network_error', 'Could not reach the LocalMind server.', true)
+  }
   if (!response.ok) throw await toApiError(response)
-  return (await response.json()) as HealthResponse
+  return (await response.json()) as T
+}
+
+function putJson<T>(path: string, body: T): Promise<T> {
+  return requestJson<T>(path, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+}
+
+export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  return requestJson<HealthResponse>('/health', { signal })
+}
+
+export function getBusinessProfile(signal?: AbortSignal): Promise<BusinessProfile> {
+  return requestJson<BusinessProfile>('/business-profile', { signal })
+}
+
+export function saveBusinessProfile(profile: BusinessProfile): Promise<BusinessProfile> {
+  return putJson('/business-profile', profile)
+}
+
+export function getAssistantConfig(signal?: AbortSignal): Promise<AssistantConfig> {
+  return requestJson<AssistantConfig>('/assistant', { signal })
+}
+
+export function saveAssistantConfig(config: AssistantConfig): Promise<AssistantConfig> {
+  return putJson('/assistant', config)
 }
 
 /**

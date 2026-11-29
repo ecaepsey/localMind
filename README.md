@@ -49,6 +49,9 @@ See [.env.example](.env.example) for the full list. The most useful ones:
 - `LOCALMIND_DEFAULT_MODEL` sets the chat model (default `qwen3:1.7b`).
 - `LOCALMIND_OLLAMA_BASE_URL` sets the Ollama address (default `http://127.0.0.1:11434`).
 - `LOCALMIND_PORT` sets the port (default `8080`).
+- `LOCALMIND_DATA_DIR` sets where the database is stored (default: the OS user data folder, for example `~/Library/Application Support/LocalMind` on macOS).
+
+The business profile and assistant (name, responsibilities, response rules, custom prompt) are configured on the **Settings** page at http://127.0.0.1:8080/settings. Changes apply to the next message.
 
 ## Testing
 

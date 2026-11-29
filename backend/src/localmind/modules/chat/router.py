@@ -16,7 +16,7 @@ router = APIRouter(tags=["chat"])
 async def chat_stream(request: ChatStreamRequest, service: ChatServiceDep) -> StreamingResponse:
     model = service.resolve_model(request.model)
     history = [ChatMessage(role=m.role, content=m.content) for m in request.messages]
-    stream = service.stream(history, model)
+    stream = await service.stream(history, model)
     # Pull the first item before responding so runtime/model errors map to HTTP status codes.
     try:
         first = await anext(stream)

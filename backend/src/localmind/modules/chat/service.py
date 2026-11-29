@@ -1,49 +1,31 @@
+import asyncio
 from collections.abc import Sequence
 
 from localmind.core.config import Settings
-from localmind.core.errors import AppError
+from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
+from localmind.modules.assistant.repository import ConfigRepository
+from localmind.modules.chat.prompt import PromptBuilder
 from localmind.providers.base import AIProvider, ChatMessage, ChatStream, GenerationOptions
-
-# Per-message overhead for role markers and separators in chat templates.
-_MESSAGE_OVERHEAD_TOKENS = 4
-
-
-def estimate_tokens(text: str) -> int:
-    """Rough token estimate (~4 characters per token) used until a real tokenizer is wired in."""
-    return len(text) // 4 + _MESSAGE_OVERHEAD_TOKENS
 
 
 class ChatService:
-    def __init__(self, provider: AIProvider, settings: Settings) -> None:
+    def __init__(self, provider: AIProvider, settings: Settings, config: ConfigRepository) -> None:
         self._provider = provider
         self._settings = settings
+        self._config = config
+        self._builder = PromptBuilder.from_settings(settings)
 
     def resolve_model(self, requested: str | None) -> str:
         return requested or self._settings.default_model
 
-    def build_prompt(self, history: Sequence[ChatMessage]) -> list[ChatMessage]:
-        """Prepend the system prompt and keep the most recent messages that fit the context."""
-        system = ChatMessage(role="system", content=self._settings.system_prompt)
-        budget = (
-            self._settings.context_window
-            - self._settings.max_response_tokens
-            - estimate_tokens(system.content)
-        )
-        kept: list[ChatMessage] = []
-        for message in reversed(history):
-            cost = estimate_tokens(message.content)
-            if cost > budget:
-                break
-            kept.append(message)
-            budget -= cost
-        if not kept:
-            raise AppError(
-                "message_too_long",
-                "The message is too long for the configured context window.",
-                status_code=422,
-            )
-        kept.reverse()
-        return [system, *kept]
+    async def build_prompt(self, messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+        """Prompt for `messages`, whose last item is the current user message.
+
+        Configuration is read on every request, so saved changes apply without a restart.
+        """
+        profile, assistant = await asyncio.to_thread(self._load_config)
+        *history, message = messages
+        return self._builder.build(history, message, profile, assistant)
 
     def generation_options(self) -> GenerationOptions:
         return GenerationOptions(
@@ -52,7 +34,9 @@ class ChatService:
             think=self._settings.enable_thinking,
         )
 
-    def stream(self, history: Sequence[ChatMessage], model: str) -> ChatStream:
-        return self._provider.stream_chat(
-            self.build_prompt(history), model, self.generation_options()
-        )
+    async def stream(self, messages: Sequence[ChatMessage], model: str) -> ChatStream:
+        prompt = await self.build_prompt(messages)
+        return self._provider.stream_chat(prompt, model, self.generation_options())
+
+    def _load_config(self) -> tuple[BusinessProfile, AssistantConfiguration]:
+        return self._config.get_business_profile(), self._config.get_assistant()

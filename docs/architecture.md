@@ -13,13 +13,15 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | Path | Responsibility |
 |---|---|
 | `__main__.py` | Process entry point. Starts uvicorn from code with an app object (PyInstaller- and service-friendly). |
-| `main.py` | `create_app()` factory: middleware, routers, provider lifecycle, static frontend. |
+| `main.py` | `create_app()` factory: middleware, routers, provider and database lifecycle, static frontend. |
 | `core/` | Settings (`LOCALMIND_*`), logging, error envelope and mapping. |
 | `api/` | `/api/v1` router aggregation and FastAPI dependencies. |
 | `providers/base.py` | `AIProvider` protocol, domain types and errors. **Business logic depends only on this.** |
 | `providers/ollama.py` | Ollama implementation (`/api/chat` NDJSON streaming, `/api/tags`, `/api/version`). |
 | `providers/fake.py` | Deterministic provider for tests and offline UI work. |
-| `modules/chat/` | Request schemas, `ChatService` (system prompt, context trimming), SSE encoding, router. |
+| `db/` | SQLite access via stdlib `sqlite3` and the built-in migration runner (ADR 0005). Migrations run at startup. |
+| `modules/assistant/` | `BusinessProfile` and `AssistantConfiguration` models, `ConfigRepository`, and the `/business-profile` and `/assistant` API. No provider or model dependency. |
+| `modules/chat/` | Request schemas, `PromptBuilder` (system message layout, context trimming), `ChatService`, SSE encoding, router. |
 | `modules/system/` | `/health` and `/models`. |
 
 The dependency direction is router → service → `AIProvider` protocol. Concrete providers are only constructed in `main.py`.
@@ -27,10 +29,17 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 ### Chat streaming flow
 
 1. `POST /api/v1/chat/stream` validates the request. Only `user`/`assistant` roles are allowed, and the last message must be `user`.
-2. `ChatService` prepends the system prompt and keeps the most recent messages that fit within `context_window - max_response_tokens`. Phase 1 estimates tokens at about 4 characters per token.
+2. `ChatService` reads the business profile and assistant configuration from SQLite on every request, so saved changes apply to the next message without a restart. `PromptBuilder` composes the system message in this order: the built-in instructions (`LOCALMIND_SYSTEM_PROMPT`), identity, business, responsibilities, response rules, language, the custom system prompt, then context sections. Context sections are the extension point for future RAG results and tool descriptions. Empty sections are left out. The builder then keeps the most recent history that fits within `context_window - max_response_tokens` and always keeps the current message. Tokens are estimated at about 4 characters per token.
 3. The router pulls the **first** stream item before responding. If the runtime is down, the model is missing, or generation fails immediately, the client gets a proper HTTP status (503/404/502) with the error envelope.
 4. The remaining items are encoded as SSE: `start`, then `thinking`* and `token`*, then `done` or `error`. `thinking` events are sent only when `LOCALMIND_ENABLE_THINKING=true`. The UI shows them in a collapsible "Thinking" section, and they are never sent back as conversation history.
 5. When the client disconnects (the Stop button), Starlette cancels the response generator. Closing it closes the provider generator, which closes the HTTP stream to Ollama and stops generation.
+
+### Configuration
+
+- Stored in `localmind.db` in `LOCALMIND_DATA_DIR`. The default is the OS user data folder: `~/Library/Application Support/LocalMind`, `%LOCALAPPDATA%\LocalMind`, or `$XDG_DATA_HOME/localmind`.
+- `GET`/`PUT /api/v1/business-profile` and `GET`/`PUT /api/v1/assistant`. A `PUT` is a full replacement. Strings are trimmed and length-limited.
+- A save is rejected with `configuration_too_long` (422) if the composed system message would use more than half of `context_window - max_response_tokens`, so the conversation always keeps room.
+- The configuration has no link to the model, so changing `LOCALMIND_DEFAULT_MODEL` or the per-request `model` never changes it.
 
 ### Error envelope
 
@@ -45,17 +54,20 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 | `api/` | Typed contracts that mirror the backend, plus the fetch client. |
 | `lib/sse.ts` | Incremental SSE parser (`EventSource` cannot POST). |
 | `features/chat/` | Reducer-based chat state, `useChat` hook (streaming, stop, retry), UI components. |
+| `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
+| `lib/navigation.ts` | Minimal `pushState` routing (`/` and `/settings`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 
 Model output is rendered as Markdown with raw HTML disabled.
 
-## Security posture (Phase 1)
+## Security posture
 
 - The server binds to `127.0.0.1` only.
 - `TrustedHostMiddleware` rejects foreign `Host` headers, which blocks DNS-rebinding access from malicious websites.
 - No CORS headers are sent, so cross-origin pages cannot read responses.
 - Message content is never logged.
-- There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in Phase 2.
+- There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase.
+- State-changing endpoints use `PUT`/`POST` with a JSON body. Cross-site pages cannot send `PUT` or JSON `POST` to localhost without a CORS preflight, which the server never approves.
 
 ## Installation-driven decisions
 

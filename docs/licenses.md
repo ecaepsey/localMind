@@ -11,6 +11,7 @@ Every dependency must allow commercial redistribution. This table records the li
 | uvicorn | BSD-3-Clause |
 | pydantic, pydantic-settings | MIT |
 | httpx | BSD-3-Clause |
+| SQLite (via Python's stdlib `sqlite3`, bundled with Python) | Public domain |
 
 ## Frontend (bundled)
 

@@ -19,6 +19,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         max_response_tokens=256,
         # Never pick up a developer's locally built frontend in tests.
         static_dir=tmp_path_factory.mktemp("no-static"),
+        data_dir=tmp_path_factory.mktemp("data"),
     )
 
 
