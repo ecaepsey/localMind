@@ -26,6 +26,7 @@ export interface ChatStreamRequest {
 
 export type ChatStreamEvent =
   | { type: 'start'; id: string; model: string }
+  | { type: 'thinking'; content: string }
   | { type: 'token'; content: string }
   | {
       type: 'done'

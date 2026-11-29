@@ -21,9 +21,12 @@ export function MessageItem({ message, isLast, onRetry }: Props) {
 
   return (
     <div className="flex flex-col gap-2">
+      {message.thinking && (
+        <Thinking text={message.thinking} active={message.status === 'streaming' && !message.content} />
+      )}
       {message.content ? (
         <Markdown content={message.content} />
-      ) : message.status === 'streaming' ? (
+      ) : message.status === 'streaming' && !message.thinking ? (
         <TypingIndicator />
       ) : null}
 
@@ -50,6 +53,20 @@ export function MessageItem({ message, isLast, onRetry }: Props) {
 
 function Note({ children }: { children: ReactNode }) {
   return <p className="text-sm text-slate-500 dark:text-slate-400">{children}</p>
+}
+
+// Reasoning is shown as plain text, collapsed by default; the label shows whether it is still running.
+function Thinking({ text, active }: { text: string; active: boolean }) {
+  return (
+    <details className="group rounded-lg border border-slate-200 text-sm dark:border-slate-700">
+      <summary className="cursor-pointer select-none px-3 py-1.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">
+        <span className={active ? 'animate-pulse' : undefined}>{active ? 'Thinking…' : 'Thought process'}</span>
+      </summary>
+      <div className="max-h-64 overflow-y-auto whitespace-pre-wrap border-t border-slate-200 px-3 py-2 text-slate-600 dark:border-slate-700 dark:text-slate-300">
+        {text}
+      </div>
+    </details>
+  )
 }
 
 function TypingIndicator() {

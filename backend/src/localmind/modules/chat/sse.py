@@ -1,7 +1,8 @@
 """Server-Sent Events encoding of a provider chat stream.
 
-Event sequence: `start`, zero or more `token`, then exactly one of `done` or `error`.
-Reasoning (`ChatChunk.thinking`) is not part of the wire contract and is not sent.
+Event sequence: `start`, zero or more `thinking` and `token` events, then exactly one of
+`done` or `error`. `thinking` carries reasoning output and `token` the answer text; both have
+a `content` field. Thinking models usually send all `thinking` events before the first `token`.
 """
 
 import json
@@ -49,6 +50,8 @@ async def sse_events(
                     },
                 )
                 return
+            if item.thinking:
+                yield encode_event("thinking", {"content": item.thinking})
             if item.content:
                 yield encode_event("token", {"content": item.content})
             try:

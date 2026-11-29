@@ -24,6 +24,16 @@ describe('chatReducer', () => {
     expect(isStreaming(state)).toBe(false)
   })
 
+  it('accumulates thinking separately from content', () => {
+    let state = sent()
+    state = chatReducer(state, { type: 'thinking', id: 'a1', content: 'Let me ' })
+    state = chatReducer(state, { type: 'thinking', id: 'a1', content: 'think.' })
+    state = chatReducer(state, { type: 'token', id: 'a1', content: '51' })
+    state = chatReducer(state, { type: 'stopped', id: 'a1' })
+    state = chatReducer(state, { type: 'thinking', id: 'a1', content: ' more' })
+    expect(state.messages[1]).toMatchObject({ content: '51', thinking: 'Let me think.' })
+  })
+
   it('ignores tokens after stop', () => {
     let state = sent()
     state = chatReducer(state, { type: 'token', id: 'a1', content: 'Hel' })
@@ -60,5 +70,20 @@ describe('historyForRequest', () => {
     ])
     state = chatReducer(state, { type: 'failed', id: 'a2', message: 'x', retryable: true })
     expect(historyForRequest(state.messages).at(-1)).toEqual({ role: 'user', content: 'Again' })
+  })
+
+  it('never sends thinking back, and drops replies that only have thinking', () => {
+    let state = sent()
+    state = chatReducer(state, { type: 'thinking', id: 'a1', content: 'reasoning' })
+    state = chatReducer(state, { type: 'token', id: 'a1', content: 'answer' })
+    state = chatReducer(state, { type: 'done', id: 'a1', truncated: false })
+    state = chatReducer(state, { type: 'send', userId: 'u2', assistantId: 'a2', content: 'Next' })
+    state = chatReducer(state, { type: 'thinking', id: 'a2', content: 'ran out' })
+    state = chatReducer(state, { type: 'done', id: 'a2', truncated: true })
+    expect(historyForRequest(state.messages)).toEqual([
+      { role: 'user', content: 'Hi' },
+      { role: 'assistant', content: 'answer' },
+      { role: 'user', content: 'Next' },
+    ])
   })
 })

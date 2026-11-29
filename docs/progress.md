@@ -27,10 +27,11 @@ Milestone: a working local AI chat that talks to Ollama through the LocalMind ba
 - [ ] New conversation clears the chat. (UI pending)
 - [ ] Copy copies the reply. (UI pending)
 - [ ] A follow-up question uses earlier context. (API ✅. UI pending)
+- [ ] With thinking enabled, "Thinking…" pulses while the model reasons, expands to show the text, and switches to "Thought process" once the answer starts. (API ✅, UI pending)
 - [x] `python -m localmind` alone serves the built UI at http://127.0.0.1:8080.
 
 ### Known limitations
-- With `LOCALMIND_ENABLE_THINKING=true`, the provider keeps the reasoning in `ChatChunk.thinking` / `ChatResult.thinking`, separate from the answer. It is not sent over SSE or shown in the UI yet, so the chat shows nothing while the model thinks. If thinking uses up `max_response_tokens`, the reply is empty with `finish_reason: length`. Ollama 0.40 thinks by default when `think` is omitted, so the chat service always sends an explicit boolean.
+- With `LOCALMIND_ENABLE_THINKING=true`, reasoning is streamed as `thinking` SSE events and shown in a collapsible "Thinking…" / "Thought process" section above the reply. It is never sent back as history. Checked with curl on 2026-11-29 (164 `thinking` events, then the answer). Reducer tests pass. The UI rendering has not been checked in a browser yet. If thinking uses up `max_response_tokens`, the reply contains only the reasoning, plus the "maximum length" note. Ollama 0.40 thinks by default when `think` is omitted, so the chat service always sends an explicit boolean.
 - Token counting is an estimate (about 4 characters per token).
 - Conversations live in browser memory only. Persistence arrives in Phase 2.
 - There is no authentication. The server is safe only because it binds to localhost; auth arrives in Phase 2.

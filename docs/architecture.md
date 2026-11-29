@@ -29,7 +29,7 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 1. `POST /api/v1/chat/stream` validates the request. Only `user`/`assistant` roles are allowed, and the last message must be `user`.
 2. `ChatService` prepends the system prompt and keeps the most recent messages that fit within `context_window - max_response_tokens`. Phase 1 estimates tokens at about 4 characters per token.
 3. The router pulls the **first** stream item before responding. If the runtime is down, the model is missing, or generation fails immediately, the client gets a proper HTTP status (503/404/502) with the error envelope.
-4. The remaining items are encoded as SSE: `start`, then `token`*, then `done` or `error`.
+4. The remaining items are encoded as SSE: `start`, then `thinking`* and `token`*, then `done` or `error`. `thinking` events are sent only when `LOCALMIND_ENABLE_THINKING=true`. The UI shows them in a collapsible "Thinking" section, and they are never sent back as conversation history.
 5. When the client disconnects (the Stop button), Starlette cancels the response generator. Closing it closes the provider generator, which closes the HTTP stream to Ollama and stops generation.
 
 ### Error envelope

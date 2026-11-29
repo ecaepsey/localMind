@@ -16,6 +16,9 @@ export function useChat() {
     let finished = false
     const onEvent = (event: ChatStreamEvent) => {
       switch (event.type) {
+        case 'thinking':
+          dispatch({ type: 'thinking', id: assistantId, content: event.content })
+          break
         case 'token':
           dispatch({ type: 'token', id: assistantId, content: event.content })
           break

@@ -6,6 +6,8 @@ export interface UiMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  // Reasoning output from thinking models; shown separately and never sent back as history.
+  thinking?: string
   status: MessageStatus
   error?: { message: string; retryable: boolean }
   truncated?: boolean
@@ -18,6 +20,7 @@ export interface ChatState {
 export type ChatAction =
   | { type: 'send'; userId: string; assistantId: string; content: string }
   | { type: 'retry'; assistantId: string }
+  | { type: 'thinking'; id: string; content: string }
   | { type: 'token'; id: string; content: string }
   | { type: 'done'; id: string; truncated: boolean }
   | { type: 'stopped'; id: string }
@@ -51,6 +54,11 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const last = state.messages.at(-1)
       const base = last?.role === 'assistant' ? state.messages.slice(0, -1) : state.messages
       return { messages: [...base, placeholder(action.assistantId)] }
+    }
+    case 'thinking': {
+      const message = state.messages.find((m) => m.id === action.id)
+      if (!message || message.status !== 'streaming') return state
+      return updateMessage(state, action.id, { thinking: (message.thinking ?? '') + action.content })
     }
     case 'token': {
       const message = state.messages.find((m) => m.id === action.id)

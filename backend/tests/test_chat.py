@@ -36,12 +36,22 @@ def test_stream_event_sequence(client: TestClient) -> None:
     assert done["usage"] == {"prompt_tokens": len("SYSTEM") + len("Hi"), "completion_tokens": 4}
 
 
-def test_thinking_chunks_are_not_sent_as_tokens(client: TestClient, fake: FakeProvider) -> None:
+def test_thinking_is_streamed_as_separate_events(client: TestClient, fake: FakeProvider) -> None:
     fake.thinking_tokens = ("Hmm", "...")
     status, raw = post_chat(client)
     assert status == 200
     events = parse_sse(raw)
-    assert [name for name, _ in events] == ["start", "token", "token", "token", "token", "done"]
+    assert [name for name, _ in events] == [
+        "start",
+        "thinking",
+        "thinking",
+        "token",
+        "token",
+        "token",
+        "token",
+        "done",
+    ]
+    assert "".join(str(d["content"]) for n, d in events if n == "thinking") == "Hmm..."
     assert "".join(str(d["content"]) for n, d in events if n == "token") == "Hello, world!"
 
 
