@@ -43,7 +43,8 @@ class OllamaProvider:
     ) -> ChatResult:
         payload = _chat_payload(messages, model, options, stream=False)
         data = await self._request_json("POST", "/api/chat", model=model, json=payload)
-        return _result_from(data, data.get("message", {}).get("content", ""))
+        message = data.get("message", {})
+        return _result_from(data, message.get("content", ""), message.get("thinking", ""))
 
     async def stream_chat(
         self, messages: Sequence[ChatMessage], model: str, options: GenerationOptions
@@ -55,18 +56,22 @@ class OllamaProvider:
                     await response.aread()
                     raise _error_from_response(response, model)
                 parts: list[str] = []
+                thinking_parts: list[str] = []
                 async for line in response.aiter_lines():
                     if not line.strip():
                         continue
                     data = _parse_json(line)
                     if "error" in data:
                         raise ProviderResponseError(str(data["error"]))
-                    content = data.get("message", {}).get("content", "")
-                    if content:
+                    message = data.get("message", {})
+                    content = message.get("content", "")
+                    thinking = message.get("thinking", "")
+                    if content or thinking:
                         parts.append(content)
-                        yield ChatChunk(content)
+                        thinking_parts.append(thinking)
+                        yield ChatChunk(content, thinking)
                     if data.get("done"):
-                        yield _result_from(data, "".join(parts))
+                        yield _result_from(data, "".join(parts), "".join(thinking_parts))
                         return
                 raise ProviderResponseError("Ollama stream ended before completion")
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
@@ -144,13 +149,14 @@ def _parse_json(text: str) -> dict[str, Any]:
     return data
 
 
-def _result_from(data: dict[str, Any], content: str) -> ChatResult:
+def _result_from(data: dict[str, Any], content: str, thinking: str) -> ChatResult:
     finish_reason: FinishReason = "length" if data.get("done_reason") == "length" else "stop"
     return ChatResult(
         content=content,
         finish_reason=finish_reason,
         prompt_tokens=data.get("prompt_eval_count"),
         completion_tokens=data.get("eval_count"),
+        thinking=thinking,
     )
 
 

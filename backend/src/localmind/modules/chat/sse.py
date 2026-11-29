@@ -1,6 +1,7 @@
 """Server-Sent Events encoding of a provider chat stream.
 
 Event sequence: `start`, zero or more `token`, then exactly one of `done` or `error`.
+Reasoning (`ChatChunk.thinking`) is not part of the wire contract and is not sent.
 """
 
 import json
@@ -48,7 +49,8 @@ async def sse_events(
                     },
                 )
                 return
-            yield encode_event("token", {"content": item.content})
+            if item.content:
+                yield encode_event("token", {"content": item.content})
             try:
                 item = await anext(stream)
             except StopAsyncIteration:

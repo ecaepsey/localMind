@@ -27,6 +27,10 @@ def chunk(content: str) -> dict[str, object]:
     return {"message": {"role": "assistant", "content": content}, "done": False}
 
 
+def thinking_chunk(thinking: str) -> dict[str, object]:
+    return {"message": {"role": "assistant", "content": "", "thinking": thinking}, "done": False}
+
+
 DONE = {
     "message": {"role": "assistant", "content": ""},
     "done": True,
@@ -65,6 +69,18 @@ async def test_stream_chat_parses_ndjson_and_sends_options() -> None:
         "think": False,
         "options": {"num_ctx": 2048, "num_predict": 128},
     }
+
+
+async def test_stream_chat_keeps_thinking_separate_from_content() -> None:
+    body = ndjson(thinking_chunk("Let me "), thinking_chunk("think."), chunk("Hi"), DONE)
+    items = await collect(provider_for(lambda _: httpx.Response(200, content=body)))
+
+    assert items == [
+        ChatChunk("", "Let me "),
+        ChatChunk("", "think."),
+        ChatChunk("Hi"),
+        ChatResult("Hi", "stop", prompt_tokens=12, completion_tokens=3, thinking="Let me think."),
+    ]
 
 
 async def test_omits_think_when_unset() -> None:
@@ -198,3 +214,13 @@ async def test_non_streaming_chat() -> None:
 
     result = await provider_for(handler).chat(MESSAGES, "m", OPTIONS)
     assert result == ChatResult("Hi there", "stop", prompt_tokens=12, completion_tokens=3)
+
+
+async def test_non_streaming_chat_keeps_thinking() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        message = {"content": "51", "thinking": "17*3 is 51."}
+        return httpx.Response(200, json={**DONE, "message": message})
+
+    result = await provider_for(handler).chat(MESSAGES, "m", OPTIONS)
+    assert result.content == "51"
+    assert result.thinking == "17*3 is 51."

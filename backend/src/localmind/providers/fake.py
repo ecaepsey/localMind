@@ -28,6 +28,8 @@ class FakeCall:
 @dataclass
 class FakeProvider:
     tokens: Sequence[str] = ("Hello", ", ", "world", "!")
+    # Reasoning chunks yielded before `tokens`, as a thinking model would.
+    thinking_tokens: Sequence[str] = ()
     models: Sequence[str] = ("fake-model:latest",)
     available: bool = True
     # Raise ProviderResponseError before yielding the token at this index.
@@ -55,6 +57,9 @@ class FakeProvider:
         self._check(model)
         completed = False
         try:
+            for thought in self.thinking_tokens:
+                await asyncio.sleep(self.token_delay_seconds)
+                yield ChatChunk("", thought)
             for index, token in enumerate(self.tokens):
                 if self.fail_at_token == index:
                     raise ProviderResponseError("simulated failure")
@@ -66,6 +71,7 @@ class FakeProvider:
                 finish_reason="stop",
                 prompt_tokens=sum(len(m.content) for m in messages),
                 completion_tokens=len(self.tokens),
+                thinking="".join(self.thinking_tokens),
             )
         finally:
             if completed:

@@ -31,6 +31,8 @@ class GenerationOptions:
 @dataclass(frozen=True, slots=True)
 class ChatChunk:
     content: str
+    # Reasoning output, kept separate from `content`; empty unless thinking is enabled.
+    thinking: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +41,7 @@ class ChatResult:
     finish_reason: FinishReason
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    thinking: str = ""
 
 
 @dataclass(frozen=True, slots=True)

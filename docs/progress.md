@@ -9,7 +9,7 @@ Milestone: a working local AI chat that talks to Ollama through the LocalMind ba
 | T0 Toolchain & repo bootstrap | ✅ Done | uv 0.13.10 (Python 3.12), Ollama 0.40.19 running as a brew service. qwen3:0.6b and qwen3:1.7b pulled. |
 | T1 Backend skeleton | ✅ Done | Covered by the backend suite: 37 tests pass; ruff and mypy strict are clean. |
 | T2 Provider protocol + FakeProvider | ✅ Done | Covered by the backend suite: 37 tests pass; ruff and mypy strict are clean. |
-| T3 OllamaProvider | ✅ Done | Mocked-transport tests pass. `pytest -m integration` passes against real Ollama 0.40.19 with qwen3:0.6b (2026-11-29). Checked by hand: `think: false` returns the answer in `content` with no `thinking` field. |
+| T3 OllamaProvider | ✅ Done | Mocked-transport tests pass. `pytest -m integration` passes against real Ollama 0.40.19 with qwen3:0.6b (2026-11-29). Checked by hand: `think: false` returns the answer in `content` with no `thinking` field. With `think: true`, the reasoning is captured separately (integration test). Verified end to end with `LOCALMIND_ENABLE_THINKING=true`: only the answer is streamed. |
 | T4 ChatService + SSE endpoint | ✅ Done | Backend suite passes. Manual `curl -N` with qwen3:1.7b (2026-11-29): tokens arrive progressively about 7 ms apart, in the order `start` → `token`… → `done` with usage. Aborting the client cancels generation in Ollama. Ollama down returns 503 `ai_runtime_unavailable` (retryable). A missing model returns 404 `model_not_found`. No message content appears in the server log. |
 | T5 /health and /models | ✅ Done | Covered by the backend suite: 37 tests pass; ruff and mypy strict are clean. |
 | T6 Frontend skeleton | ✅ Done | `npm run lint`, `typecheck`, `test`, and `build` pass. |
@@ -30,7 +30,7 @@ Milestone: a working local AI chat that talks to Ollama through the LocalMind ba
 - [x] `python -m localmind` alone serves the built UI at http://127.0.0.1:8080.
 
 ### Known limitations
-- If `LOCALMIND_ENABLE_THINKING=true`, Ollama returns the reasoning in a separate `thinking` field, which the provider currently drops. With the default (`false`), this does not apply. Also note that Ollama 0.40 thinks by default when `think` is omitted, so the chat service must keep sending an explicit boolean.
+- With `LOCALMIND_ENABLE_THINKING=true`, the provider keeps the reasoning in `ChatChunk.thinking` / `ChatResult.thinking`, separate from the answer. It is not sent over SSE or shown in the UI yet, so the chat shows nothing while the model thinks. If thinking uses up `max_response_tokens`, the reply is empty with `finish_reason: length`. Ollama 0.40 thinks by default when `think` is omitted, so the chat service always sends an explicit boolean.
 - Token counting is an estimate (about 4 characters per token).
 - Conversations live in browser memory only. Persistence arrives in Phase 2.
 - There is no authentication. The server is safe only because it binds to localhost; auth arrives in Phase 2.
