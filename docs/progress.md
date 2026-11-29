@@ -39,7 +39,17 @@ Phase 1 was closed with the browser UI checks unverified, by owner decision. The
 - There is no authentication. The server is safe only because it binds to localhost; auth arrives in a later phase (it is not part of Phase 2).
 - The frontend bundle is about 580 kB (highlight.js common languages). This is acceptable for a local app; revisit if needed.
 
-## Phase 2: Business Profile and Assistant Configuration (in progress)
+## Phase 2: Business Profile and Assistant Configuration (closed 2026-11-30)
+
+Phase 2 was closed with open items carried over, by owner decision. All 10 functional requirements are implemented. Final state at close: 104 backend tests and 30 frontend tests pass, and ruff, mypy strict, ESLint and tsc are clean.
+
+Acceptance criteria at close:
+- 🟡 A user can configure LocalMind through the web interface. The Settings page is built and its API is tested, but it has not been used in a browser.
+- ✅ The assistant knows the configured company name, industry and description (verified with qwen3:1.7b).
+- ❌ Partly met: the assistant follows its responsibilities and response rules. With qwen3:1.7b, simple rules hold (closing sentence, no invented prices, «вы», language), but it does not decline off-topic requests (0/5) and it makes up facts. qwen3:4b declines reliably but is slow and leaks reasoning under default settings.
+- ✅ Configuration survives application restarts (real restarts).
+- ✅ Changing the AI model does not affect business configuration (1.7b, 0.6b, 4b).
+- ✅ Existing chat functionality continues to work (automated tests and API checks; browser check pending).
 
 Objective: turn LocalMind from a generic local chatbot into a configurable, business-specific assistant. Persistent business profile and assistant configuration, a PromptBuilder, a settings API, and a Settings page. Out of scope: RAG, embeddings, document ingestion, authentication.
 
@@ -59,8 +69,8 @@ Decisions (approved 2026-11-29):
 | T3 PromptBuilder | ✅ Done | `modules/chat/prompt.py`. 10 tests: exact layout, empty sections left out, custom prompt extends the built-in instructions, context sections last (future RAG hook), trimming keeps the current message, oversize message rejected. |
 | T4 Chat integration | ✅ Done | `ChatService` reads config per request (via `asyncio.to_thread`). All Phase 1 chat tests still pass. New tests: saved config reaches the next prompt without a restart, model choice does not change the prompt, history is kept after the configured prompt. |
 | T5 REST API | ✅ Done | `GET`/`PUT /api/v1/business-profile` and `/api/v1/assistant`, mirrored in `types.ts`. 21 tests: save and read back, trimming, 11 validation cases (nothing saved on rejection), `configuration_too_long`, JSON sent as `text/plain` rejected (CSRF), survives app recreation on the same data dir, saved config reaches the model. |
-| T6 Settings page | ✅ Built, browser check pending | `/settings` page with both forms, character counters, client-side limits, server error messages, an unsaved-changes guard (in-app confirm and `beforeunload`). 9 new Vitest tests (form logic, client). Lint, typecheck and build pass, and the backend serves `/settings`. **Not yet clicked through in a browser.** |
-| T7 End-to-end verification | 🟡 API verified, browser pending | Real server with qwen3:1.7b, 2026-11-29 (see below). |
+| T6 Settings page | ⏭️ Closed, browser check carried over | `/settings` page with both forms, character counters, client-side limits, server error messages, an unsaved-changes guard (in-app confirm and `beforeunload`). 9 new Vitest tests (form logic, client). Lint, typecheck and build pass, and the backend serves `/settings`. **Not yet clicked through in a browser.** |
+| T7 End-to-end verification | ⏭️ Closed: API verified, browser check carried over | Real server with qwen3:1.7b, 2026-11-29 (see below). |
 
 ### T7 results (real Ollama, qwen3:1.7b, configured through the API)
 - ✅ Startup applies migration 1. A restart applies nothing and the configuration is intact.
@@ -79,9 +89,9 @@ Decisions (approved 2026-11-29):
 |---|---|---|
 | R1 Russian prompt scaffolding | ✅ Done | When the preferred language is Russian, headings, fixed sentences and the default built-in instructions are in Russian (`prompt_language()`). An explicit `LOCALMIND_SYSTEM_PROMPT` is used as is. Backend tests: 100 pass. |
 | R2 Token estimate for Cyrillic | ✅ Done | Measured on Qwen3: English ~4.6 chars/token, Russian ~2.8. The old 4 chars/token estimate undercounted Russian by ~30%, risking context overflow. Now ASCII 4, Cyrillic 2.5, other 1 (errs high). |
+| R3 Russian UI | ⏭️ Closed, browser check carried over | `frontend/src/i18n/`: Russian by default, EN/RU switch in the header, stored in `localStorage`. All UI strings translated. API errors translated by `code`. 30 Vitest tests pass, including a check that every Russian string has the same placeholders. Not yet viewed in a browser. |
 | R4 Russian by default | ✅ Done | An install that was never configured has preferred language "Русский", so the assistant gets Russian instructions and answers in Russian. Clearing the field restores "reply in the user's language". Checked on a fresh data dir with qwen3:1.7b: 12 of 12 answers in Russian, including 6 to English questions. 102 backend tests pass. |
 | R5 Default settings | ✅ Done | A fresh install has generic Russian responsibilities (answer questions about the company, help find information, refer complaints and returns to staff) and rules (be brief and polite, use «вы», use only facts from the profile, never invent prices, dates, addresses or terms). There is no default name. Company fields get example placeholders. Defaults use ~326 of 1536 tokens. 104 backend and 30 frontend tests pass. Checked on a fresh install with qwen3:1.7b: identity and general questions are fine, but asked about delivery cost and office address with an empty profile, it still invented "delivery across Russia, office in Moscow" in 2 of 3 runs. The rule reduces but does not stop fabrication on this model. |
-| R3 Russian UI | ✅ Built, browser check pending | `frontend/src/i18n/`: Russian by default, EN/RU switch in the header, stored in `localStorage`. All UI strings translated. API errors translated by `code`. 30 Vitest tests pass, including a check that every Russian string has the same placeholders. Not yet viewed in a browser. |
 
 ### Model evaluation (2026-11-30, through the LocalMind API, 5 runs per scenario)
 Russian configuration (profile, assistant and questions in Russian). Pass = the check passed **and** the answer is clean Russian.
@@ -105,9 +115,18 @@ Findings:
 - With reasoning on, 4b spends 400 to 1024 tokens thinking (5 to 14 s per answer). When it hits `max_response_tokens` (1024), the answer is empty. 1.7b answers in under 0.5 s.
 - 1.7b invents facts it was not given ("we offer decaf" in one run, "we don't" in another).
 
-### Browser checks still to run
-- [ ] Settings: both forms load, save, show "Saved", show counters and limit errors, and show the `configuration_too_long` message. The unsaved-changes warning appears on navigation and on reload.
-- [ ] Chat after saving settings uses the new configuration without a reload.
+## Phase 3 (not started: awaiting scope and approval)
 
-### Carried over from Phase 1
-- [ ] Run the unchecked browser items in the Phase 1 checklist above: streaming, Markdown and raw-HTML escaping, the "Generation stopped" label, Retry with Ollama down, status badge states, New conversation, Copy, follow-up context, and the thinking display.
+### Carried over from Phase 2
+Browser checks (no browser automation was available, so a person must run these):
+- [ ] Settings: both forms load and save, show "Saved", show counters and limit errors, and show the `configuration_too_long` message. The unsaved-changes warning appears on navigation and on reload.
+- [ ] Chat after saving settings uses the new configuration without a reload.
+- [ ] Russian UI: every screen is in Russian by default, the EN/RU switch works and is remembered, and errors appear in Russian.
+- [ ] The Phase 1 browser checklist above: streaming, Markdown and raw-HTML escaping, the "Generation stopped" label, Retry with Ollama down, status badge states, New conversation, Copy, follow-up context, and the thinking display.
+
+Rule-following and model choice:
+- [ ] The assistant should decline off-topic requests. qwen3:1.7b fails (0/5); qwen3:4b passes (5/5 in Russian).
+- [ ] The assistant should not make up facts. qwen3:1.7b invents details that are not in the profile (for example "office in Moscow"), even with the default rule against it.
+- [ ] Guard against thinking-only models such as the `qwen3:4b` tag. Their template ignores `think: false`, so their reasoning leaks into the reply. It can be detected from the chat template. Proposed: force `think: true` for such models and keep the reasoning out of the reply.
+- [ ] With reasoning on, qwen3:4b can use up `max_response_tokens` and return an empty answer.
+- [ ] Decide the default model: 1.7b (fast, weak on rules and facts), 4b (better rules, 5 to 14 s per answer), or evaluate Qwen's non-reasoning 4B Instruct build.
