@@ -11,7 +11,7 @@ from localmind.providers.fake import FakeProvider
 @pytest.fixture
 def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
     return Settings(
-        _env_file=None,  # type: ignore[call-arg]
+        _env_file=None,
         allowed_hosts=["testserver", "127.0.0.1", "localhost"],
         default_model="fake-model:latest",
         system_prompt="SYSTEM",

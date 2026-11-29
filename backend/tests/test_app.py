@@ -8,9 +8,9 @@ from localmind.providers.fake import FakeProvider
 
 
 def test_default_settings_bind_localhost_only() -> None:
-    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    settings = Settings(_env_file=None)
     assert settings.host == "127.0.0.1"
-    assert "0.0.0.0" not in settings.allowed_hosts  # noqa: S104
+    assert "0.0.0.0" not in settings.allowed_hosts
 
 
 def test_foreign_host_header_is_rejected(client: TestClient) -> None:

@@ -6,7 +6,7 @@ Event sequence: `start`, zero or more `token`, then exactly one of `done` or `er
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 from localmind.core.errors import provider_error_to_app_error
 from localmind.providers.base import ChatChunk, ChatResult, ChatStream, ProviderError
@@ -25,7 +25,7 @@ async def sse_events(
     *,
     stream_id: str,
     model: str,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Encode `stream` as SSE. `first` is the item already pulled to surface early errors.
 
     Closing this generator (client disconnect) closes `stream`, which cancels generation.

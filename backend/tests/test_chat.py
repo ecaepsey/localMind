@@ -71,9 +71,7 @@ def test_unknown_model_before_stream(client: TestClient) -> None:
     assert json.loads(raw)["error"]["code"] == "model_not_found"
 
 
-def test_failure_on_first_token_maps_to_http_error(
-    client: TestClient, fake: FakeProvider
-) -> None:
+def test_failure_on_first_token_maps_to_http_error(client: TestClient, fake: FakeProvider) -> None:
     fake.fail_at_token = 0
     status, raw = post_chat(client)
     assert status == 502
@@ -134,4 +132,3 @@ async def test_closing_sse_stream_cancels_generation(settings: Settings) -> None
     await events.aclose()  # what Starlette does when the client disconnects
     assert fake.cancelled_streams == 1
     assert fake.completed_streams == 0
-
