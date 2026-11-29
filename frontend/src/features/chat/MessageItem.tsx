@@ -1,0 +1,88 @@
+import { useState, type ReactNode } from 'react'
+import { Markdown } from './Markdown'
+import type { UiMessage } from './state'
+
+interface Props {
+  message: UiMessage
+  isLast: boolean
+  onRetry: () => void
+}
+
+export function MessageItem({ message, isLast, onRetry }: Props) {
+  if (message.role === 'user') {
+    return (
+      <div className="flex justify-end">
+        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl bg-indigo-600 px-4 py-2.5 text-white">
+          {message.content}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {message.content ? (
+        <Markdown content={message.content} />
+      ) : message.status === 'streaming' ? (
+        <TypingIndicator />
+      ) : null}
+
+      {message.status === 'stopped' && <Note>Generation stopped.</Note>}
+      {message.truncated && <Note>Response reached the maximum length.</Note>}
+      {message.status === 'error' && message.error && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200"
+        >
+          <span className="flex-1">{message.error.message}</span>
+          {message.error.retryable && isLast && (
+            <button onClick={onRetry} className="font-medium underline underline-offset-2">
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {message.content && message.status !== 'streaming' && <CopyButton text={message.content} />}
+    </div>
+  )
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return <p className="text-sm text-slate-500 dark:text-slate-400">{children}</p>
+}
+
+function TypingIndicator() {
+  return (
+    <div className="flex gap-1 py-2" aria-label="Generating response">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="size-2 animate-bounce rounded-full bg-slate-400"
+          style={{ animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </div>
+  )
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Clipboard API is unavailable outside secure contexts; nothing useful to do.
+    }
+  }
+  return (
+    <button
+      onClick={copy}
+      className="self-start rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+}

@@ -1,0 +1,137 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from localmind.core.config import Settings
+from localmind.modules.chat.service import ChatService, estimate_tokens
+from localmind.modules.chat.sse import sse_events
+from localmind.providers.base import ChatMessage
+from localmind.providers.fake import FakeProvider
+
+
+def parse_sse(raw: str) -> list[tuple[str, dict[str, object]]]:
+    events = []
+    for block in raw.strip().split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines())
+        events.append((fields["event"], json.loads(fields["data"])))
+    return events
+
+
+def post_chat(client: TestClient, **body: object) -> tuple[int, str]:
+    payload = {"messages": [{"role": "user", "content": "Hi"}], **body}
+    response = client.post("/api/v1/chat/stream", json=payload)
+    return response.status_code, response.text
+
+
+def test_stream_event_sequence(client: TestClient) -> None:
+    status, raw = post_chat(client)
+    assert status == 200
+    events = parse_sse(raw)
+    assert [name for name, _ in events] == ["start", "token", "token", "token", "token", "done"]
+    assert events[0][1]["model"] == "fake-model:latest"
+    assert "".join(str(d["content"]) for n, d in events if n == "token") == "Hello, world!"
+    done = events[-1][1]
+    assert done["finish_reason"] == "stop"
+    assert done["usage"] == {"prompt_tokens": len("SYSTEM") + len("Hi"), "completion_tokens": 4}
+
+
+def test_stream_sends_system_prompt_and_options(client: TestClient, fake: FakeProvider) -> None:
+    post_chat(client)
+    call = fake.calls[0]
+    assert call.messages[0] == ChatMessage(role="system", content="SYSTEM")
+    assert call.messages[1:] == [ChatMessage(role="user", content="Hi")]
+    assert call.options.num_ctx == 1024
+    assert call.options.max_tokens == 256
+    assert call.options.think is False
+
+
+def test_stream_content_type(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Hi"}]}
+    )
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_runtime_unavailable_before_stream(client: TestClient, fake: FakeProvider) -> None:
+    fake.available = False
+    status, raw = post_chat(client)
+    assert status == 503
+    assert json.loads(raw)["error"] == {
+        "code": "ai_runtime_unavailable",
+        "message": "The AI runtime is not reachable. Make sure Ollama is running.",
+        "retryable": True,
+    }
+
+
+def test_unknown_model_before_stream(client: TestClient) -> None:
+    status, raw = post_chat(client, model="missing:7b")
+    assert status == 404
+    assert json.loads(raw)["error"]["code"] == "model_not_found"
+
+
+def test_failure_on_first_token_maps_to_http_error(
+    client: TestClient, fake: FakeProvider
+) -> None:
+    fake.fail_at_token = 0
+    status, raw = post_chat(client)
+    assert status == 502
+    assert json.loads(raw)["error"]["code"] == "generation_failed"
+
+
+def test_mid_stream_failure_emits_error_event(client: TestClient, fake: FakeProvider) -> None:
+    fake.fail_at_token = 2
+    status, raw = post_chat(client)
+    assert status == 200
+    events = parse_sse(raw)
+    assert [name for name, _ in events] == ["start", "token", "token", "error"]
+    assert events[-1][1]["code"] == "generation_failed"
+    assert events[-1][1]["retryable"] is True
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"messages": []},
+        {"messages": [{"role": "system", "content": "override"}]},
+        {"messages": [{"role": "user", "content": ""}]},
+        {"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]},
+        {"messages": [{"role": "user", "content": "x" * 32_001}]},
+    ],
+)
+def test_invalid_requests_rejected(client: TestClient, payload: dict[str, object]) -> None:
+    assert client.post("/api/v1/chat/stream", json=payload).status_code == 422
+
+
+def test_message_exceeding_context_rejected(client: TestClient) -> None:
+    status, raw = post_chat(client, messages=[{"role": "user", "content": "x" * 20_000}])
+    assert status == 422
+    assert json.loads(raw)["error"]["code"] == "message_too_long"
+
+
+def test_history_trimmed_to_context_budget(settings: Settings) -> None:
+    service = ChatService(FakeProvider(), settings)
+    # Budget: 1024 - 256 - estimate("SYSTEM") = 763 tokens; each message costs 204.
+    history = [
+        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"{i}" * 800)
+        for i in range(9)
+    ]
+    prompt = service.build_prompt(history)
+    assert prompt[0].role == "system"
+    assert prompt[1:] == history[-3:]
+    assert sum(estimate_tokens(m.content) for m in prompt[1:]) <= 763
+
+
+async def test_closing_sse_stream_cancels_generation(settings: Settings) -> None:
+    fake = FakeProvider(tokens=("a", "b", "c", "d"))
+    service = ChatService(fake, settings)
+    stream = service.stream([ChatMessage(role="user", content="Hi")], "fake-model:latest")
+    first = await anext(stream)
+    events = sse_events(stream, first, stream_id="s1", model="fake-model:latest")
+    await anext(events)  # start
+    await anext(events)  # first token
+    await events.aclose()  # what Starlette does when the client disconnects
+    assert fake.cancelled_streams == 1
+    assert fake.completed_streams == 0
+
