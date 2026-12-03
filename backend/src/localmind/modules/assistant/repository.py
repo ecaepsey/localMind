@@ -1,7 +1,12 @@
 import json
+from dataclasses import asdict
 
 from localmind.db import Database
-from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
+from localmind.modules.assistant.models import (
+    AssistantConfiguration,
+    BusinessProfile,
+    KnowledgeSettings,
+)
 
 # Phase 2 has a single business profile and a single assistant.
 _PROFILE_ID = 1
@@ -80,6 +85,40 @@ class ConfigRepository:
                     json.dumps(list(config.responsibilities), ensure_ascii=False),
                     json.dumps(list(config.response_rules), ensure_ascii=False),
                 ),
+            )
+
+    def get_knowledge_settings(self) -> KnowledgeSettings:
+        with self._db.transaction() as conn:
+            row = conn.execute(
+                "SELECT knowledge_mode, knowledge_settings FROM assistant_config WHERE id = ?",
+                (_DEFAULT_ASSISTANT_ID,),
+            ).fetchone()
+        if row is None or row["knowledge_settings"] is None:
+            return KnowledgeSettings()
+        stored = json.loads(row["knowledge_settings"])
+        known = {k: v for k, v in stored.items() if k in KnowledgeSettings.__dataclass_fields__}
+        return KnowledgeSettings(**known)
+
+    def save_knowledge_settings(self, settings: KnowledgeSettings) -> None:
+        defaults = AssistantConfiguration()
+        with self._db.transaction() as conn:
+            # The assistant row may not exist yet; create it with the default configuration.
+            conn.execute(
+                "INSERT INTO assistant_config "
+                "(id, name, system_prompt, responsibilities, response_rules) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                (
+                    _DEFAULT_ASSISTANT_ID,
+                    defaults.name,
+                    defaults.system_prompt,
+                    json.dumps(list(defaults.responsibilities), ensure_ascii=False),
+                    json.dumps(list(defaults.response_rules), ensure_ascii=False),
+                ),
+            )
+            conn.execute(
+                "UPDATE assistant_config SET knowledge_mode = ?, knowledge_settings = ? "
+                "WHERE id = ?",
+                (settings.mode, json.dumps(asdict(settings)), _DEFAULT_ASSISTANT_ID),
             )
 
 

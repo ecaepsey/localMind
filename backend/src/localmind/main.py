@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import sqlite3
 from collections.abc import AsyncIterator
@@ -15,6 +16,7 @@ from localmind.core.config import Settings, get_settings
 from localmind.core.errors import register_error_handlers
 from localmind.core.security import SameOriginMiddleware
 from localmind.db import Database, DatabaseError
+from localmind.modules.conversations.repository import ConversationRepository
 from localmind.modules.documents.chunking import ChunkingConfig
 from localmind.modules.documents.repository import DocumentRepository
 from localmind.modules.documents.service import DocumentService
@@ -72,6 +74,9 @@ def create_app(
             logger.error("Cannot open the documents folder %s: %s", documents.storage.root, exc)
             raise
         await knowledge.start()
+        interrupted = await asyncio.to_thread(ConversationRepository(database).mark_interrupted)
+        if interrupted:
+            logger.info("Marked %d interrupted chat replies", interrupted)
         owned = provider is None
         app.state.provider = provider or OllamaProvider(
             settings.ollama_base_url, timeout_seconds=settings.ollama_timeout_seconds

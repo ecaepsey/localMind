@@ -44,8 +44,9 @@ class ChunkingConfig:
             raise ValueError("Requires 0 <= overlap_tokens < target_tokens <= max_tokens")
 
     def to_json(self) -> str:
-        """Stored with each document, so outdated chunks can be detected later."""
-        return json.dumps({"version": 1, **asdict(self)}, sort_keys=True)
+        """Stored with each document, so outdated chunks can be detected later. Version 2:
+        token counting recalibrated in Phase 5 (core/tokens.py)."""
+        return json.dumps({"version": 2, **asdict(self)}, sort_keys=True)
 
 
 @dataclass(frozen=True, slots=True)

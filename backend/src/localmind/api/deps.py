@@ -8,8 +8,10 @@ from localmind.db import Database
 from localmind.modules.assistant.repository import ConfigRepository
 from localmind.modules.chat.prompt import PromptBuilder
 from localmind.modules.chat.service import ChatService
+from localmind.modules.conversations.repository import ConversationRepository
 from localmind.modules.documents.service import DocumentService
 from localmind.modules.knowledge.service import KnowledgeService
+from localmind.modules.rag.service import RAGService
 from localmind.providers.base import AIProvider
 
 
@@ -40,10 +42,8 @@ def get_prompt_builder(settings: SettingsDep) -> PromptBuilder:
 PromptBuilderDep = Annotated[PromptBuilder, Depends(get_prompt_builder)]
 
 
-def get_chat_service(
-    settings: SettingsDep, provider: ProviderDep, config: ConfigRepositoryDep
-) -> ChatService:
-    return ChatService(provider, settings, config)
+def get_chat_service(settings: SettingsDep, provider: ProviderDep) -> ChatService:
+    return ChatService(provider, settings)
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
@@ -71,3 +71,26 @@ def get_knowledge_service(request: Request) -> KnowledgeService:
 
 
 KnowledgeServiceDep = Annotated[KnowledgeService, Depends(get_knowledge_service)]
+
+
+def get_conversation_repository(request: Request) -> ConversationRepository:
+    database: Database = request.app.state.database
+    return ConversationRepository(database)
+
+
+ConversationRepositoryDep = Annotated[ConversationRepository, Depends(get_conversation_repository)]
+
+
+def get_rag_service(request: Request, settings: SettingsDep, chat: ChatServiceDep) -> RAGService:
+    knowledge: KnowledgeService = request.app.state.knowledge
+    return RAGService(
+        request.app.state.database,
+        chat,
+        PromptBuilder.from_settings(settings),
+        knowledge.retrieval,
+        context_window=settings.context_window,
+        max_response_tokens=settings.max_response_tokens,
+    )
+
+
+RAGServiceDep = Annotated[RAGService, Depends(get_rag_service)]

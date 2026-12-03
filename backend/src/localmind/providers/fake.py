@@ -35,6 +35,8 @@ class FakeProvider:
     # Raise ProviderResponseError before yielding the token at this index.
     fail_at_token: int | None = None
     token_delay_seconds: float = 0.0
+    # Scripted replies: each call takes the next list of tokens instead of `tokens`.
+    replies: list[Sequence[str]] = field(default_factory=list)
 
     calls: list[FakeCall] = field(default_factory=list)
     completed_streams: int = 0
@@ -55,22 +57,23 @@ class FakeProvider:
     ) -> ChatStream:
         self.calls.append(FakeCall(list(messages), model, options))
         self._check(model)
+        tokens = self.replies.pop(0) if self.replies else self.tokens
         completed = False
         try:
             for thought in self.thinking_tokens:
                 await asyncio.sleep(self.token_delay_seconds)
                 yield ChatChunk("", thought)
-            for index, token in enumerate(self.tokens):
+            for index, token in enumerate(tokens):
                 if self.fail_at_token == index:
                     raise ProviderResponseError("simulated failure")
                 await asyncio.sleep(self.token_delay_seconds)
                 yield ChatChunk(token)
             completed = True
             yield ChatResult(
-                content="".join(self.tokens),
+                content="".join(tokens),
                 finish_reason="stop",
                 prompt_tokens=sum(len(m.content) for m in messages),
-                completion_tokens=len(self.tokens),
+                completion_tokens=len(tokens),
                 thinking="".join(self.thinking_tokens),
             )
         finally:

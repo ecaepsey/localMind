@@ -8,7 +8,14 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
+from localmind.modules.assistant.models import (
+    MAX_KNOWLEDGE_TOP_K,
+    AssistantConfiguration,
+    BusinessProfile,
+    KnowledgeMode,
+    KnowledgeSettings,
+    RetrievalMode,
+)
 
 # Keep in sync with frontend/src/features/settings/limits.ts.
 COMPANY_NAME_MAX = 200
@@ -82,4 +89,38 @@ class AssistantConfigSchema(BaseModel):
             system_prompt=self.system_prompt,
             responsibilities=tuple(self.responsibilities),
             response_rules=tuple(self.response_rules),
+        )
+
+
+class KnowledgeSettingsSchema(BaseModel):
+    """How the assistant uses the knowledge base. PUT is a full replacement."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: KnowledgeMode
+    top_k: Annotated[int, Field(ge=1, le=MAX_KNOWLEDGE_TOP_K)]
+    retrieval_mode: RetrievalMode
+    min_similarity: Annotated[float, Field(ge=-1, le=1)] | None
+    knowledge_budget_tokens: Annotated[int, Field(ge=200, le=100_000)] | None
+    strict_citations: bool
+
+    @classmethod
+    def from_domain(cls, s: KnowledgeSettings) -> Self:
+        return cls(
+            mode=s.mode,
+            top_k=s.top_k,
+            retrieval_mode=s.retrieval_mode,
+            min_similarity=s.min_similarity,
+            knowledge_budget_tokens=s.knowledge_budget_tokens,
+            strict_citations=s.strict_citations,
+        )
+
+    def to_domain(self) -> KnowledgeSettings:
+        return KnowledgeSettings(
+            mode=self.mode,
+            top_k=self.top_k,
+            retrieval_mode=self.retrieval_mode,
+            min_similarity=self.min_similarity,
+            knowledge_budget_tokens=self.knowledge_budget_tokens,
+            strict_citations=self.strict_citations,
         )

@@ -56,6 +56,8 @@ ignore = ["S101"]
 # SQL is assembled only from module constants; every value is a bound parameter.
 "src/localmind/modules/documents/repository.py" = ["S608"]
 "src/localmind/modules/knowledge/store.py" = ["S608"]
+"src/localmind/modules/conversations/repository.py" = ["S608"]
+"src/localmind/modules/rag/*.py" = ["RUF001"]
 "src/localmind/modules/knowledge/keyword.py" = ["S608", "RUF001"]
 "src/localmind/modules/knowledge/retrieval.py" = ["S608"]
 

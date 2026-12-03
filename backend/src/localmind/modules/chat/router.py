@@ -1,50 +1,45 @@
-import uuid
+from collections.abc import AsyncGenerator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from localmind.api.deps import ActivityDep, ChatServiceDep
-from localmind.core.activity import ActivityTracker
-from localmind.core.errors import AppError
-from localmind.modules.chat.schemas import ChatStreamRequest
-from localmind.modules.chat.service import ChatService
-from localmind.modules.chat.sse import sse_events
-from localmind.providers.base import ChatMessage
+from localmind.api.deps import ActivityDep, RAGServiceDep
+from localmind.modules.chat.schemas import ChatTurnRequest
+from localmind.modules.chat.sse import encode_event
+from localmind.modules.rag.service import RAGEvent
 
 router = APIRouter(tags=["chat"])
 
 
 @router.post("/chat/stream")
 async def chat_stream(
-    request: ChatStreamRequest, service: ChatServiceDep, activity: ActivityDep
+    request: ChatTurnRequest, rag: RAGServiceDep, activity: ActivityDep
 ) -> StreamingResponse:
-    model = service.resolve_model(request.model)
-    history = [ChatMessage(role=m.role, content=m.content) for m in request.messages]
+    """Answer one message as server-sent events: `start`, `retrieval`, `sources`,
+    `thinking`/`token`, optionally `retry`, then `done` or `error`."""
     # Background indexing yields while a reply is being generated.
     activity.begin()
     try:
-        return await _respond(service, history, model, activity)
+        turn = await rag.prepare(
+            conversation_id=request.conversation_id,
+            client_message_id=request.client_message_id,
+            message=request.message,
+            model=request.model,
+        )
     except BaseException:
         activity.end()
         raise
-
-
-async def _respond(
-    service: ChatService, history: list[ChatMessage], model: str, activity: ActivityTracker
-) -> StreamingResponse:
-    stream = await service.stream(history, model)
-    # Pull the first item before responding so runtime/model errors map to HTTP status codes.
-    try:
-        first = await anext(stream)
-    except StopAsyncIteration:
-        raise AppError(
-            "generation_failed", "The AI runtime returned no response.", status_code=502
-        ) from None
-    except BaseException:
-        await stream.aclose()
-        raise
     return StreamingResponse(
-        activity.track(sse_events(stream, first, stream_id=str(uuid.uuid4()), model=model)),
+        activity.track(_encode(rag.stream(turn))),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _encode(events: AsyncGenerator[RAGEvent, None]) -> AsyncGenerator[bytes, None]:
+    try:
+        async for event in events:
+            yield encode_event(event.name, event.data)
+    finally:
+        # Closing propagates to the model stream, which stops generation.
+        await events.aclose()

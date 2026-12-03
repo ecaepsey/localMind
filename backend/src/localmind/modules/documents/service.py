@@ -8,6 +8,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 
 from localmind.core.errors import AppError
 from localmind.modules.documents.extraction import ExtractionError
@@ -101,6 +102,16 @@ class DocumentService:
         if document is None:
             raise _not_found()
         return document
+
+    def file_path(self, document: Document) -> Path:
+        """Location of the stored original; `file_missing` (404) if it is gone."""
+        try:
+            path = self.storage.path(document.storage_path)
+        except ValueError:
+            path = None
+        if path is None or not path.is_file():
+            raise AppError("file_missing", "The stored file is missing.", status_code=404)
+        return path
 
     async def chunks(
         self, document_id: str, *, offset: int, limit: int

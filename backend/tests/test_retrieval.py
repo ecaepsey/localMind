@@ -334,3 +334,13 @@ async def test_incomplete_warning_can_come_from_the_indexer(env: Env) -> None:
     assert "index_incomplete" not in (await trusting.search("payment")).warnings
     worried = RetrievalService(env.db, env.store, env.provider, index_complete=lambda: False)
     assert "index_incomplete" in (await worried.search("payment")).warnings
+
+
+async def test_separate_keyword_query(env: Env) -> None:
+    result = await env.service.search(
+        "what does it mean (POST /api/v1/payments)",
+        top_k=10,
+        keyword_query="ERR_CONNECTION_TIMEOUT",
+    )
+    keyword_hits = [r.content for r in result.results if r.keyword_rank]
+    assert keyword_hits and all("ERR_CONNECTION_TIMEOUT" in c for c in keyword_hits)

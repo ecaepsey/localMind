@@ -1,24 +1,22 @@
-from typing import Literal
+from typing import Annotated
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-MAX_MESSAGES = 200
 MAX_MESSAGE_CHARS = 32_000
 
 
-class ChatMessageIn(BaseModel):
-    # System messages are injected server-side only.
-    role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+class ChatTurnRequest(BaseModel):
+    """One user message. The server keeps the conversation; the client sends only the new
+    message. Sending the same `client_message_id` again retries an unanswered message
+    instead of storing it twice."""
 
+    model_config = ConfigDict(extra="forbid")
 
-class ChatStreamRequest(BaseModel):
-    messages: list[ChatMessageIn] = Field(min_length=1, max_length=MAX_MESSAGES)
-    model: str | None = Field(default=None, min_length=1, max_length=200)
-
-    @field_validator("messages")
-    @classmethod
-    def _last_message_is_user(cls, messages: list[ChatMessageIn]) -> list[ChatMessageIn]:
-        if messages[-1].role != "user":
-            raise ValueError("the last message must have role 'user'")
-        return messages
+    conversation_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
+    client_message_id: Annotated[
+        str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    ]
+    message: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_MESSAGE_CHARS)
+    ]
+    model: Annotated[str, Field(min_length=1, max_length=200)] | None = None

@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from 'react'
+import type { CitationInfo, SourceRef } from '../../api/types'
 import { useI18n } from '../../i18n/context'
+import { citedSources, findSource } from './citations'
 import { Markdown } from './Markdown'
+import { SourcePreview } from './SourcePreview'
 import type { UiMessage } from './state'
 
 interface Props {
@@ -11,6 +14,11 @@ interface Props {
 
 export function MessageItem({ message, isLast, onRetry }: Props) {
   const { t, errorText } = useI18n()
+  const [preview, setPreview] = useState<CitationInfo | SourceRef | null>(null)
+  const openSource = (sourceId: string) => {
+    const source = findSource(sourceId, message.citations, message.sources)
+    if (source) setPreview(source)
+  }
   if (message.role === 'user') {
     return (
       <div className="flex justify-end">
@@ -21,18 +29,40 @@ export function MessageItem({ message, isLast, onRetry }: Props) {
     )
   }
 
+  const knowledge = message.knowledgeMode !== undefined && message.knowledgeMode !== 'general'
+  const sources = citedSources(message.citations)
   return (
     <div className="flex flex-col gap-2">
+      {knowledge && <RetrievalNote message={message} />}
+      {message.regenerating && <Note>{t('rag.regenerating')}</Note>}
       {message.thinking && (
         <Thinking text={message.thinking} active={message.status === 'streaming' && !message.content} />
       )}
       {message.content ? (
-        <Markdown content={message.content} />
-      ) : message.status === 'streaming' && !message.thinking ? (
+        <Markdown content={message.content} onCite={knowledge ? openSource : undefined} />
+      ) : message.status === 'streaming' && !message.thinking && message.retrieval?.status !== 'started' ? (
         <TypingIndicator />
       ) : null}
 
+      {message.status === 'complete' && message.unsupported && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          {message.validation === 'no_sources' ? t('rag.noSources') : t('rag.unsupported')}
+        </p>
+      )}
+      {sources.length > 0 && <SourceList sources={sources} onOpen={setPreview} />}
+      {preview && <SourcePreview source={preview} onClose={() => setPreview(null)} />}
+
       {message.status === 'stopped' && <Note>{t('message.stopped')}</Note>}
+      {message.status === 'interrupted' && (
+        <div className="flex items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <span>{t('message.interrupted')}</span>
+          {isLast && (
+            <button onClick={onRetry} className="font-medium underline underline-offset-2">
+              {t('message.retry')}
+            </button>
+          )}
+        </div>
+      )}
       {message.truncated && <Note>{t('message.truncated')}</Note>}
       {message.status === 'error' && message.error && (
         <div
@@ -49,6 +79,58 @@ export function MessageItem({ message, isLast, onRetry }: Props) {
       )}
 
       {message.content && message.status !== 'streaming' && <CopyButton text={message.content} />}
+    </div>
+  )
+}
+
+const RETRIEVAL_NOTES = {
+  empty: 'rag.empty',
+  unavailable: 'rag.unavailable',
+  failed: 'rag.failed',
+  fallback: 'rag.fallback',
+} as const
+
+function RetrievalNote({ message }: { message: UiMessage }) {
+  const { t } = useI18n()
+  const status = message.retrieval?.status
+  if (status === 'started') {
+    return <p className="animate-pulse text-sm text-slate-500 dark:text-slate-400">{t('rag.searching')}</p>
+  }
+  // A successful search shows up as the source list. "Nothing found" is covered by the
+  // unsupported-answer warning in Company knowledge mode.
+  if (!status || !(status in RETRIEVAL_NOTES)) return null
+  if (status === 'empty' && message.unsupported) return null
+  return <Note>{t(RETRIEVAL_NOTES[status as keyof typeof RETRIEVAL_NOTES])}</Note>
+}
+
+function SourceList({ sources, onOpen }: { sources: CitationInfo[]; onOpen: (source: CitationInfo) => void }) {
+  const { t } = useI18n()
+  return (
+    <div className="rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
+      <p className="mb-1 text-xs font-medium text-slate-500 dark:text-slate-400">{t('rag.sources')}</p>
+      <ol className="flex flex-col gap-1">
+        {sources.map((s) => (
+          <li key={s.source_id}>
+            <button onClick={() => onOpen(s)} className="flex w-full gap-2 text-left hover:underline">
+              <span className="shrink-0 font-semibold text-indigo-700 dark:text-indigo-300">[{s.number}]</span>
+              <span className="min-w-0">
+                <span className={s.availability === 'deleted' ? 'text-slate-400 line-through' : ''}>
+                  {s.document_name}
+                </span>
+                <span className="text-slate-500 dark:text-slate-400">
+                  {s.page_start !== null &&
+                    ` — ${
+                      s.page_end !== null && s.page_end !== s.page_start
+                        ? t('source.pages', { from: s.page_start, to: s.page_end })
+                        : t('source.page', { page: s.page_start })
+                    }`}
+                  {s.section_title && ` — ${s.section_title}`}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

@@ -2,7 +2,7 @@
 
 LocalMind is a self-hosted AI platform for businesses: a private AI assistant that runs entirely on your own hardware. The philosophy is **Download. Install. Run.**
 
-> **Status:** Phase 4 (embeddings and hybrid search) is implemented. See [docs/progress.md](docs/progress.md).
+> **Status:** Phase 5 (answers from documents with source citations) is implemented. See [docs/progress.md](docs/progress.md).
 > There is no installer yet. The steps below are for developers.
 
 ## Requirements (development)
@@ -58,7 +58,7 @@ The business profile and assistant (name, responsibilities, response rules, cust
 
 Upload PDF, Markdown (.md) or text (.txt) documents on the **Knowledge base** page at http://127.0.0.1:8080/knowledge. Drag files in or pick several at once. Each file is stored on this computer, its text is extracted and split into chunks in the background, and its status goes from *Waiting* to *Processing* to *Ready*. Failed documents show the reason and can be retried. Everything works offline. Scanned PDFs without a text layer are not supported yet.
 
-To search by meaning, LocalMind needs a local embedding model (BGE-M3, about 1.2 GB). The Knowledge Base page shows whether it is installed and offers an **Install model** button with download progress; no terminal is needed. Documents are then prepared for search automatically, including documents uploaded earlier. Try it at http://127.0.0.1:8080/knowledge/search. Without the model, search still works on exact words. The assistant does not use documents in its answers yet; that comes in Phase 5.
+To search by meaning, LocalMind needs a local embedding model (BGE-M3, about 1.2 GB). The Knowledge Base page shows whether it is installed and offers an **Install model** button with download progress; no terminal is needed. Documents are then prepared for search automatically, including documents uploaded earlier. Try it at http://127.0.0.1:8080/knowledge/search. Without the model, search still works on exact words. In chat, the assistant answers questions about the company from these documents and marks its sources as clickable numbers `[1]`; each opens the passage, its page and section, and the original document. When the documents do not cover a question it says so. The **Knowledge** section of Settings chooses the mode: *Company knowledge only* (default), *Knowledge assisted* (may add general knowledge, marked as such) or *General assistant* (no documents). Conversations are kept on this computer and listed beside the chat.
 
 Developers can also install the model with `ollama pull bge-m3`.
 
@@ -71,7 +71,8 @@ cd backend && uv run pytest -m integration   # opt-in: needs Ollama with qwen3:0
 
 # Retrieval quality and performance (need Ollama with bge-m3)
 cd backend && uv run python -m evaluation.evaluate_retrieval --distractors 2000
-cd backend && uv run python -m evaluation.benchmark --real 100 1000 10000 --vectors 50000
+cd backend && uv run python -m evaluation.benchmark          # light defaults (all-minilm)
+cd backend && uv run python -m evaluation.evaluate_rag       # answers with qwen3:1.7b and bge-m3
 ```
 
 ## Documentation

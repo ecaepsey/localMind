@@ -105,7 +105,7 @@ def test_history_trimmed_to_budget_but_current_message_kept() -> None:
     b = builder(context_window=1024, max_response_tokens=256)
     current = user("c" * 800)
     history = [
-        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"{i}" * 800)
+        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=chr(ord("a") + i) * 800)
         for i in range(9)
     ]
     messages = b.build(history, current, EMPTY_PROFILE, EMPTY_ASSISTANT)

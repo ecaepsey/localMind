@@ -25,12 +25,18 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | `modules/knowledge/` | Embeddings and search (ADR 0007): `store.py` (indexes, embeddings, sqlite-vec), `indexer.py` (background indexing), `keyword.py` (FTS5), `retrieval.py` (`RetrievalService`: semantic, keyword, hybrid), `download.py` (model install), `service.py`, `router.py`. No chat or generation dependency. |
 | `providers/embeddings.py`, `providers/ollama_embeddings.py` | Embedding provider interface and its Ollama implementation (`/api/embed`, `/api/tags`, `/api/pull`), separate from the chat provider. |
 | `core/activity.py` | Tracks chat answers in progress so background indexing can yield. |
+| `modules/conversations/` | Conversation, message and citation persistence; `/conversations` and `/chat/messages/{id}/sources`. |
+| `modules/rag/` | Answers from documents (ADR 0008): `query.py` (search query, follow-ups), `context.py` (evidence selection, source ids, safe serialization), `budget.py` (token budget), `prompt.py` (knowledge instructions per mode), `citations.py` (citation processing and validation), `service.py` (orchestration and streaming events). |
 | `modules/chat/` | Request schemas, `PromptBuilder` (system message layout, context trimming), `ChatService`, SSE encoding, router. |
 | `modules/system/` | `/health` and `/models`. |
 
 The dependency direction is router → service → `AIProvider` protocol. Concrete providers are only constructed in `main.py`.
 
-### Chat streaming flow
+### Chat streaming flow (Phase 5)
+
+`POST /api/v1/chat/stream {conversation_id?, client_message_id, message, model?}` stores the message, then streams `start`, `retrieval` (started → completed/fallback/empty/unavailable/failed), `sources`, `thinking`/`token`, optionally `retry` (strict mode), then `done` (final text, citations, validation) or `error`. The knowledge mode decides whether documents are searched; sources go into the user turn as `<knowledge_context>`, the mode's trusted instructions into the system message. The Phase 1 description below still applies to generation, cancellation and errors, except that history now comes from the database.
+
+### Chat streaming flow (Phase 1)
 
 1. `POST /api/v1/chat/stream` validates the request. Only `user`/`assistant` roles are allowed, and the last message must be `user`.
 2. `ChatService` reads the business profile and assistant configuration from SQLite on every request, so saved changes apply to the next message without a restart. `PromptBuilder` composes the system message in this order: the built-in instructions (`LOCALMIND_SYSTEM_PROMPT`), identity, business, responsibilities, response rules, language, the custom system prompt, then context sections. Context sections are the extension point for future RAG results and tool descriptions. Empty sections are left out. The scaffolding (headings, fixed sentences and the default built-in instructions) is written in Russian when the preferred language is Russian, and in English otherwise, because small models follow a language much more reliably when the whole prompt uses it. An explicit `LOCALMIND_SYSTEM_PROMPT` is used as is in every language. The builder then keeps the most recent history that fits within `context_window - max_response_tokens` and always keeps the current message. Tokens are estimated per script: ASCII at 4 characters per token, Cyrillic at 2.5, and other characters at 1. Measured on Qwen3, English averages about 4.6 and Russian about 2.8, so the estimate errs high.
@@ -74,7 +80,7 @@ search: query → embed with the active index's model → vec_<index> k-NN ─�
 
 - Indexing status (`waiting_for_model`, `queued`, `indexing`, `indexed`, `failed`, `stale`) is computed from the data; only failures are stored.
 - `GET /knowledge/status`, `POST /knowledge/search`, `GET /knowledge/indexing`, `POST /knowledge/reindex`, `POST /documents/{id}/reindex`, `GET /embeddings/model`, `POST /embeddings/model/download`.
-- Retrieved text is untrusted document content. Phase 5 must treat it as data, never as instructions.
+- Retrieved text is untrusted document content. Phase 5 passes it to the model only inside sanitized source tags, under instructions to treat it as data; the application grants the model no capabilities, so injected instructions cannot act beyond the answer text.
 
 ### Error envelope
 
@@ -95,7 +101,8 @@ An optional `details` object carries machine-readable context, for example the e
 | `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
 | `i18n/` | UI translations (Russian default, English), `I18nProvider` and `useI18n`, with the choice stored in `localStorage`. API errors are translated by their stable `code`. English shows the server's message, which can be more specific. |
 | `features/knowledge/` | Search-model card (install with progress), search readiness labels, and the `/knowledge/search` page (results with sources, advanced mode and diagnostics). |
-| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/settings`, `/knowledge`, `/knowledge/search`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
+| `features/chat/` (Phase 5) | Server-backed conversations (`/c/{id}`), conversation list, knowledge badge, retrieval progress, clickable citations, source list and preview. |
+| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/c/{id}`, `/settings`, `/knowledge`, `/knowledge/search`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 
 Model output is rendered as Markdown with raw HTML disabled.

@@ -1,6 +1,7 @@
 """Business and assistant configuration. Independent of the AI provider and the model in use."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 # Defaults for an install that was never configured: a Russian-language assistant with generic,
 # industry-neutral duties and rules. All of them are editable in Settings.
@@ -14,8 +15,8 @@ DEFAULT_RESPONSIBILITIES = (
 DEFAULT_RESPONSE_RULES = (
     "Отвечай кратко, вежливо и по делу",
     "Обращайся к собеседнику на «вы»",
-    "Говоря о компании, используй только сведения из её профиля; если нужной информации нет, "
-    "честно скажи об этом",
+    "Говоря о компании, используй только сведения из её профиля и базы знаний; если нужной "
+    "информации нет, честно скажи об этом",
     "Никогда не придумывай цены, сроки, адреса и условия",
 )
 
@@ -36,3 +37,25 @@ class AssistantConfiguration:
     system_prompt: str = ""
     responsibilities: tuple[str, ...] = DEFAULT_RESPONSIBILITIES
     response_rules: tuple[str, ...] = DEFAULT_RESPONSE_RULES
+
+
+# general: no documents; assisted: documents first, general knowledge allowed and marked as
+# such; knowledge_only: company answers only from documents (Phase 5).
+KnowledgeMode = Literal["general", "assisted", "knowledge_only"]
+RetrievalMode = Literal["hybrid", "semantic", "keyword"]
+MAX_KNOWLEDGE_TOP_K = 10
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeSettings:
+    mode: KnowledgeMode = "knowledge_only"
+    # Most sources given to the model per answer (fewer if they do not fit the context).
+    top_k: int = 5
+    retrieval_mode: RetrievalMode = "hybrid"
+    # Drop semantic matches below this cosine similarity; None keeps all (see Phase 4).
+    min_similarity: float | None = None
+    # Tokens for retrieved knowledge; None divides the context automatically.
+    knowledge_budget_tokens: int | None = None
+    # Knowledge only: replace answers without a valid source citation with the
+    # insufficient-knowledge message instead of only flagging them.
+    strict_citations: bool = False

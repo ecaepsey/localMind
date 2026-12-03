@@ -226,5 +226,5 @@ def test_migration_backfills_keyword_index_for_existing_chunks(tmp_path: Path) -
     db.initialize(MIGRATIONS[:2])  # a Phase 3 database
     repo = DocumentRepository(db)
     add_document(repo, ["Существующий документ DEVICE-X200"], sections=[("Раздел",)])
-    assert db.initialize() == [3]
+    assert db.initialize() == [3, 4]
     assert search_rows(db, '"DEVICE-X200"') == [("Существующий документ DEVICE-X200", "Раздел")]

@@ -1,9 +1,13 @@
 from fastapi import APIRouter
 
-from localmind.api.deps import ConfigRepositoryDep, PromptBuilderDep
+from localmind.api.deps import ConfigRepositoryDep, PromptBuilderDep, SettingsDep
 from localmind.core.errors import AppError
 from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
-from localmind.modules.assistant.schemas import AssistantConfigSchema, BusinessProfileSchema
+from localmind.modules.assistant.schemas import (
+    AssistantConfigSchema,
+    BusinessProfileSchema,
+    KnowledgeSettingsSchema,
+)
 from localmind.modules.chat.prompt import PromptBuilder, estimate_tokens
 
 router = APIRouter(tags=["configuration"])
@@ -39,6 +43,29 @@ def put_assistant(
     _ensure_prompt_fits(builder, repo.get_business_profile(), config)
     repo.save_assistant(config)
     return AssistantConfigSchema.from_domain(repo.get_assistant())
+
+
+@router.get("/assistant/knowledge")
+def get_knowledge_settings(repo: ConfigRepositoryDep) -> KnowledgeSettingsSchema:
+    return KnowledgeSettingsSchema.from_domain(repo.get_knowledge_settings())
+
+
+@router.put("/assistant/knowledge")
+def put_knowledge_settings(
+    body: KnowledgeSettingsSchema, repo: ConfigRepositoryDep, settings: SettingsDep
+) -> KnowledgeSettingsSchema:
+    knowledge = body.to_domain()
+    budget = knowledge.knowledge_budget_tokens
+    available = settings.context_window - settings.max_response_tokens
+    if budget is not None and budget > available // 2:
+        raise AppError(
+            "knowledge_budget_too_large",
+            f"The knowledge budget may use at most {available // 2} tokens (half of the "
+            "context left after the response).",
+            status_code=422,
+        )
+    repo.save_knowledge_settings(knowledge)
+    return KnowledgeSettingsSchema.from_domain(repo.get_knowledge_settings())
 
 
 def _ensure_prompt_fits(

@@ -4,7 +4,9 @@ import type {
   AssistantConfig,
   BusinessProfile,
   ChatStreamEvent,
-  ChatStreamRequest,
+  ChatTurnRequest,
+  Conversation,
+  ConversationDetail,
   ChunkList,
   DocumentDetail,
   DocumentInfo,
@@ -13,6 +15,7 @@ import type {
   DocumentStatus,
   EmbeddingModel,
   HealthResponse,
+  KnowledgeSettings,
   KnowledgeStatus,
   SearchRequest,
   SearchResponse,
@@ -146,6 +149,33 @@ export function deleteDocument(id: string): Promise<void> {
   return requestNoContent(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
+export function getKnowledgeSettings(signal?: AbortSignal): Promise<KnowledgeSettings> {
+  return requestJson<KnowledgeSettings>('/assistant/knowledge', { signal })
+}
+
+export function saveKnowledgeSettings(settings: KnowledgeSettings): Promise<KnowledgeSettings> {
+  return putJson('/assistant/knowledge', settings)
+}
+
+export async function listConversations(signal?: AbortSignal): Promise<Conversation[]> {
+  const body = await requestJson<{ items: Conversation[] }>('/conversations?limit=100', { signal })
+  return body.items
+}
+
+export function getConversation(id: string, signal?: AbortSignal): Promise<ConversationDetail> {
+  return requestJson<ConversationDetail>(`/conversations/${encodeURIComponent(id)}`, { signal })
+}
+
+export function deleteConversation(id: string): Promise<void> {
+  return requestNoContent(`/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** URL of a document's original file; PDFs open at `page`. */
+export function documentFileUrl(documentId: string, page?: number | null): string {
+  const url = `${API_BASE}/documents/${encodeURIComponent(documentId)}/file`
+  return page ? `${url}#page=${page}` : url
+}
+
 export function getKnowledgeStatus(signal?: AbortSignal): Promise<KnowledgeStatus> {
   return requestJson<KnowledgeStatus>('/knowledge/status', { signal })
 }
@@ -223,7 +253,7 @@ export function uploadDocument(
  * AbortError DOMException if `signal` is aborted.
  */
 export async function streamChat(
-  request: ChatStreamRequest,
+  request: ChatTurnRequest,
   onEvent: (event: ChatStreamEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {

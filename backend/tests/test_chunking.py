@@ -7,7 +7,7 @@ from localmind.core.tokens import count_tokens
 from localmind.modules.documents.chunking import Chunk, ChunkingConfig, chunk_document
 from localmind.modules.documents.extraction import Block, ExtractedDocument, extract
 
-CONFIG = ChunkingConfig(target_tokens=100, overlap_tokens=20, max_tokens=130)
+CONFIG = ChunkingConfig(target_tokens=100, overlap_tokens=30, max_tokens=130)
 
 
 def sentence(i: int) -> str:
@@ -167,7 +167,7 @@ def test_invalid_config_rejected(target: int, overlap: int, maximum: int) -> Non
 
 def test_config_fingerprint() -> None:
     assert ChunkingConfig().to_json() == (
-        '{"max_tokens": 512, "overlap_tokens": 50, "target_tokens": 400, "version": 1}'
+        '{"max_tokens": 512, "overlap_tokens": 50, "target_tokens": 400, "version": 2}'
     )
 
 

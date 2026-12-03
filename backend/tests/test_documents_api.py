@@ -345,9 +345,7 @@ def test_chat_is_not_blocked_while_a_document_is_processing(client: TestClient) 
         assert time.monotonic() < deadline
         time.sleep(0.02)
     began = time.monotonic()
-    chat = client.post(
-        "/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Hi"}]}
-    )
+    chat = client.post("/api/v1/chat/stream", json={"client_message_id": "c1", "message": "Hi"})
     assert chat.status_code == 200
     assert "event: done" in chat.text
     assert time.monotonic() - began < 1
@@ -374,3 +372,33 @@ def test_processing_makes_no_network_connections(monkeypatch: pytest.MonkeyPatch
         path.write_bytes(data)
         result = process_file(path, fmt, config)  # type: ignore[arg-type]
         assert isinstance(result, ProcessedFile)
+
+
+def test_original_file_is_served_inline_without_paths(client: TestClient) -> None:
+    created = upload(client, "deployment-guide.pdf", PDF, "application/pdf").json()
+    response = client.get(f"{API}/{created['id']}/file")
+    assert response.status_code == 200
+    assert response.content == PDF
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith("inline;")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert "storage" not in response.headers.get("content-disposition", "")
+
+
+def test_text_files_are_served_as_inert_text(client: TestClient) -> None:
+    html_like = b"# Guide\n\n<script>alert(1)</script>"
+    created = upload(client, "руководство.md", html_like).json()
+    response = client.get(f"{API}/{created['id']}/file")
+    assert response.content == html_like
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert "sandbox" in response.headers["content-security-policy"]
+    assert "filename*=utf-8''" in response.headers["content-disposition"].lower()
+
+
+def test_file_of_deleted_or_unknown_document(client: TestClient, settings: Settings) -> None:
+    created = upload(client, "guide.md", MARKDOWN).json()
+    (documents_dir(settings) / created["id"] / "original.md").unlink()
+    assert client.get(f"{API}/{created['id']}/file").json()["error"]["code"] == "file_missing"
+    client.delete(f"{API}/{created['id']}")
+    assert client.get(f"{API}/{created['id']}/file").status_code == 404
+    assert client.get(f"{API}/../../etc/passwd/file").status_code == 404

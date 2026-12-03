@@ -30,27 +30,117 @@ export interface AssistantConfig {
   response_rules: string[]
 }
 
-export interface ChatMessageIn {
-  role: 'user' | 'assistant'
-  content: string
-}
-
-export interface ChatStreamRequest {
-  messages: ChatMessageIn[]
+// POST /chat/stream: one message; the server keeps the conversation. Resending the same
+// client_message_id retries an unanswered message instead of storing it twice.
+export interface ChatTurnRequest {
+  conversation_id?: string
+  client_message_id: string
+  message: string
   model?: string
 }
 
+export type KnowledgeMode = 'general' | 'assisted' | 'knowledge_only'
+export type RetrievalStatus = 'skipped' | 'started' | 'completed' | 'fallback' | 'empty' | 'unavailable' | 'failed'
+export type ValidationStatus =
+  | 'general'
+  | 'supported'
+  | 'uncited'
+  | 'insufficient'
+  | 'no_sources'
+  | 'replaced'
+  | 'empty'
+export type SourceAvailability = 'available' | 'changed' | 'deleted'
+
+/** A source given to the model, as announced while the answer streams. */
+export interface SourceRef {
+  source_id: string
+  number: number
+  document_id: string | null
+  document_name: string
+  page_start: number | null
+  page_end: number | null
+  section_title: string | null
+  section_path: string[]
+}
+
+/** A stored source of an answer, with its excerpt and whether the answer cited it. */
+export interface CitationInfo extends SourceRef {
+  cited: boolean
+  availability: SourceAvailability
+  chunk_id: number | null
+  excerpt: string | null
+}
+
 export type ChatStreamEvent =
-  | { type: 'start'; id: string; model: string }
+  | {
+      type: 'start'
+      conversation_id: string
+      user_message_id: string
+      message_id: string
+      model: string
+      knowledge_mode: KnowledgeMode
+    }
+  | {
+      type: 'retrieval'
+      status: RetrievalStatus
+      effective_mode?: string
+      found?: number
+      used?: number
+      warnings?: string[]
+      code?: string
+    }
+  | { type: 'sources'; sources: SourceRef[] }
   | { type: 'thinking'; content: string }
   | { type: 'token'; content: string }
+  | { type: 'retry'; reason: string }
   | {
       type: 'done'
+      message_id: string
+      content: string
       finish_reason: 'stop' | 'length'
-      usage: { prompt_tokens: number | null; completion_tokens: number | null }
-      duration_ms: number
+      retrieval_status: RetrievalStatus
+      validation_status: ValidationStatus
+      unsupported: boolean
+      citations: CitationInfo[]
     }
   | { type: 'error'; code: string; message: string; retryable: boolean }
+
+export interface Conversation {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface StoredMessage {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  status: 'streaming' | 'complete' | 'stopped' | 'failed' | 'interrupted'
+  created_at: string
+  client_message_id: string | null
+  knowledge_mode: KnowledgeMode | null
+  retrieval_status: RetrievalStatus | null
+  validation_status: ValidationStatus | null
+  finish_reason: string | null
+  error_code: string | null
+  citations: CitationInfo[]
+}
+
+export interface ConversationDetail {
+  conversation: Conversation
+  messages: StoredMessage[]
+}
+
+// GET and PUT /assistant/knowledge. PUT is a full replacement.
+export interface KnowledgeSettings {
+  mode: KnowledgeMode
+  top_k: number
+  retrieval_mode: 'hybrid' | 'semantic' | 'keyword'
+  min_similarity: number | null
+  knowledge_budget_tokens: number | null
+  strict_citations: boolean
+}
 
 // Documents (backend/src/localmind/modules/documents/schemas.py)
 

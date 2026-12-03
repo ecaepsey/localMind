@@ -67,6 +67,7 @@ class RetrievedChunk:
     keyword_rank: int | None = None
     hybrid_score: float | None = None
     index_id: int | None = None
+    content_checksum: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,10 +120,13 @@ class RetrievalService:
         top_k: int = 5,
         mode: SearchMode = "hybrid",
         document_ids: Sequence[str] | None = None,
+        *,
+        keyword_query: str | None = None,
     ) -> RetrievalResult:
         """Raises `AppError` for invalid input, and `semantic_search_unavailable` (503) when
         `mode` is semantic and semantic search cannot run. Hybrid falls back to keyword search
-        and says so in `effective_mode` and `warnings`."""
+        and says so in `effective_mode` and `warnings`. `keyword_query`, if given, is used for
+        keyword matching instead of `query` (e.g. a follow-up enriched for semantic search)."""
         started = time.monotonic()
         text = query.strip()
         if not text:
@@ -163,7 +167,8 @@ class RetrievalService:
                 warnings.append("semantic_unavailable")
         if mode in ("keyword", "hybrid"):
             scope = self.config.hybrid_keyword_scope if effective == "hybrid" else "any"
-            keyword = await self._keyword(text, document_ids, timings, scope)
+            keyword_text = (keyword_query or text).strip() or text
+            keyword = await self._keyword(keyword_text, document_ids, timings, scope)
 
         fusion_started = time.monotonic()
         ranked = _fuse(
@@ -296,7 +301,7 @@ class RetrievalService:
         with self.db.transaction() as conn:
             rows = conn.execute(
                 "SELECT c.id, c.document_id, d.original_filename, c.chunk_index, c.content, "
-                "c.page_start, c.page_end, c.section_title, c.section_path "
+                "c.page_start, c.page_end, c.section_title, c.section_path, c.content_checksum "
                 "FROM document_chunks c JOIN documents d ON d.id = c.document_id "
                 f"WHERE c.id IN ({', '.join('?' * len(ids))})",
                 ids,
@@ -318,6 +323,7 @@ class RetrievalService:
                     page_end=row[6],
                     section_title=row[7],
                     section_path=tuple(_json_list(row[8])),
+                    content_checksum=row[9],
                     semantic_score=candidate.similarity,
                     semantic_rank=candidate.semantic_rank,
                     keyword_rank=candidate.keyword_rank,

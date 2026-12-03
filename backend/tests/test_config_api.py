@@ -137,7 +137,7 @@ def test_configuration_saved_through_api_reaches_the_model(
 ) -> None:
     client.put("/api/v1/business-profile", json=PROFILE)
     client.put("/api/v1/assistant", json=ASSISTANT)
-    client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Hi"}]})
+    client.post("/api/v1/chat/stream", json={"client_message_id": "c1", "message": "Hi"})
     system = fake.calls[0].messages[0].content
     for expected in (
         "Aida",
@@ -155,7 +155,7 @@ def test_configuration_saved_through_api_reaches_the_model(
 def test_russian_profile_switches_prompt_to_russian(client: TestClient, fake: FakeProvider) -> None:
     client.put("/api/v1/business-profile", json={**PROFILE, "preferred_language": "Русский"})
     client.put("/api/v1/assistant", json={**ASSISTANT, "name": "Бин"})
-    client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Привет"}]})
+    client.post("/api/v1/chat/stream", json={"client_message_id": "c1", "message": "Привет"})
     system = fake.calls[0].messages[0].content
     assert "## Компания\nТы — ассистент компании Acme Dental." in system
     assert "Тебя зовут Бин." in system
@@ -167,7 +167,7 @@ def test_preferred_language_can_be_cleared(client: TestClient, fake: FakeProvide
         "/api/v1/business-profile", json={**DEFAULT_PROFILE, "preferred_language": ""}
     )
     assert saved.json()["preferred_language"] == ""
-    client.post("/api/v1/chat/stream", json={"messages": [{"role": "user", "content": "Hi"}]})
+    client.post("/api/v1/chat/stream", json={"client_message_id": "c1", "message": "Hi"})
     system = fake.calls[0].messages[0].content
     assert "## Язык" not in system
     assert "## Language" not in system
@@ -177,3 +177,57 @@ def test_defaults_can_be_replaced_with_empty_lists(client: TestClient) -> None:
     body = {**DEFAULT_ASSISTANT, "responsibilities": [], "response_rules": []}
     assert client.put("/api/v1/assistant", json=body).status_code == 200
     assert client.get("/api/v1/assistant").json() == body
+
+
+KNOWLEDGE = {
+    "mode": "assisted",
+    "top_k": 3,
+    "retrieval_mode": "semantic",
+    "min_similarity": 0.4,
+    "knowledge_budget_tokens": 300,
+    "strict_citations": True,
+}
+
+
+def test_knowledge_settings_default_and_round_trip(client: TestClient, settings: Settings) -> None:
+    assert client.get("/api/v1/assistant/knowledge").json() == {
+        "mode": "knowledge_only",
+        "top_k": 5,
+        "retrieval_mode": "hybrid",
+        "min_similarity": None,
+        "knowledge_budget_tokens": None,
+        "strict_citations": False,
+    }
+    assert client.put("/api/v1/assistant/knowledge", json=KNOWLEDGE).json() == KNOWLEDGE
+    # Saving knowledge settings first creates the assistant with its defaults.
+    assert client.get("/api/v1/assistant").json() == DEFAULT_ASSISTANT
+    with TestClient(create_app(settings, FakeProvider(), FakeEmbeddingProvider())) as again:
+        assert again.get("/api/v1/assistant/knowledge").json() == KNOWLEDGE
+    # Saving the assistant keeps the knowledge settings.
+    client.put("/api/v1/assistant", json=ASSISTANT)
+    assert client.get("/api/v1/assistant/knowledge").json() == KNOWLEDGE
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"mode": "rag"},
+        {"top_k": 0},
+        {"top_k": 11},
+        {"retrieval_mode": "fuzzy"},
+        {"min_similarity": 2},
+        {"knowledge_budget_tokens": 100},
+        {"extra": True},
+    ],
+)
+def test_invalid_knowledge_settings(client: TestClient, change: dict[str, object]) -> None:
+    response = client.put("/api/v1/assistant/knowledge", json={**KNOWLEDGE, **change})
+    assert response.status_code == 422
+
+
+def test_knowledge_budget_must_leave_room(client: TestClient) -> None:
+    # Test settings: context 1024, response 256, so at most 384 tokens for knowledge.
+    response = client.put(
+        "/api/v1/assistant/knowledge", json={**KNOWLEDGE, "knowledge_budget_tokens": 385}
+    )
+    assert response.json()["error"]["code"] == "knowledge_budget_too_large"

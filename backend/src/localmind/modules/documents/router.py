@@ -1,6 +1,8 @@
+import asyncio
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request, Response
+from fastapi.responses import FileResponse
 
 from localmind.api.deps import DocumentServiceDep
 from localmind.modules.documents.models import DocumentStatus
@@ -93,6 +95,32 @@ async def list_chunks(
     items, total = await service.chunks(document_id, offset=offset, limit=limit)
     return ChunkListSchema(
         items=[ChunkSchema.from_domain(c) for c in items], total=total, offset=offset, limit=limit
+    )
+
+
+@router.get("/{document_id}/file", response_class=FileResponse)
+async def download_document(document_id: DocumentId, service: DocumentServiceDep) -> FileResponse:
+    """The original file, for viewing in the browser (PDFs open at a page with `#page=N`).
+
+    Served inline with a fixed type from the stored format, never sniffed; text formats get
+    a policy that forbids loading or running anything.
+    """
+    document = await service.get(document_id)
+    path = await asyncio.to_thread(service.file_path, document)
+    headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"}
+    if document.mime_type != "application/pdf":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    media_type = (
+        document.mime_type
+        if document.mime_type == "application/pdf"
+        else "text/plain; charset=utf-8"
+    )
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=document.original_filename,
+        content_disposition_type="inline",
+        headers=headers,
     )
 
 

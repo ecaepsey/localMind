@@ -2,8 +2,10 @@ import { useEffect, type ReactNode } from 'react'
 import {
   getAssistantConfig,
   getBusinessProfile,
+  getKnowledgeSettings,
   saveAssistantConfig,
   saveBusinessProfile,
+  saveKnowledgeSettings,
 } from '../../api/client'
 import type { BusinessProfile } from '../../api/types'
 import { useI18n } from '../../i18n/context'
@@ -17,6 +19,7 @@ import {
   type AssistantDraft,
   type FieldError,
 } from './form'
+import { fromKnowledgeDraft, TOP_K_MAX, toKnowledgeDraft, validateKnowledge, type KnowledgeDraft } from './knowledge'
 import { LIMITS } from './limits'
 import { useSettingsForm } from './useSettingsForm'
 
@@ -28,6 +31,15 @@ const PROFILE_FORM = {
   fromDraft: fromProfileDraft,
   validate: validateProfile,
 }
+const KNOWLEDGE_FORM = {
+  load: getKnowledgeSettings,
+  save: saveKnowledgeSettings,
+  toDraft: toKnowledgeDraft,
+  fromDraft: fromKnowledgeDraft,
+  validate: validateKnowledge,
+}
+const MODES = ['knowledge_only', 'assisted', 'general'] as const
+const RETRIEVAL_MODES = ['hybrid', 'semantic', 'keyword'] as const
 const ASSISTANT_FORM = {
   load: getAssistantConfig,
   save: saveAssistantConfig,
@@ -44,7 +56,8 @@ export function SettingsPage({ onDirtyChange }: Props) {
   const { t } = useI18n()
   const profile = useSettingsForm<BusinessProfile, BusinessProfile>(PROFILE_FORM)
   const assistant = useSettingsForm(ASSISTANT_FORM)
-  const dirty = profile.dirty || assistant.dirty
+  const knowledge = useSettingsForm(KNOWLEDGE_FORM)
+  const dirty = profile.dirty || assistant.dirty || knowledge.dirty
 
   useEffect(() => {
     onDirtyChange(dirty)
@@ -145,6 +158,101 @@ export function SettingsPage({ onDirtyChange }: Props) {
                 error={assistant.errors.system_prompt}
                 onChange={(v) => set('system_prompt', v)}
               />
+            </>
+          )}
+        />
+
+        <Section
+          title={t('settings.knowledge.title')}
+          form={knowledge}
+          fields={(draft: KnowledgeDraft, set) => (
+            <>
+              <p className="-mt-2 text-sm text-slate-500 dark:text-slate-400">{t('settings.knowledge.intro')}</p>
+              <fieldset className="flex flex-col gap-2">
+                {MODES.map((mode) => (
+                  <label
+                    key={mode}
+                    className="flex cursor-pointer gap-3 rounded-xl border border-slate-200 p-3 has-[:checked]:border-indigo-500 dark:border-slate-700"
+                  >
+                    <input
+                      type="radio"
+                      name="knowledge-mode"
+                      checked={draft.mode === mode}
+                      onChange={() => set('mode', mode)}
+                      className="mt-1"
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium">{t(`settings.knowledge.${mode}`)}</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {t(`settings.knowledge.${mode}Hint`)}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+              <details className="text-sm">
+                <summary className="cursor-pointer text-slate-600 dark:text-slate-300">
+                  {t('settings.knowledge.advanced')}
+                </summary>
+                <div className="mt-3 flex flex-col gap-4">
+                  <div className="flex flex-wrap gap-4">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-sm font-medium">{t('settings.knowledge.topK')}</span>
+                      <select
+                        value={draft.top_k}
+                        onChange={(e) => set('top_k', e.target.value)}
+                        className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
+                      >
+                        {Array.from({ length: TOP_K_MAX }, (_, i) => String(i + 1)).map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-sm font-medium">{t('settings.knowledge.retrievalMode')}</span>
+                      <select
+                        value={draft.retrieval_mode}
+                        onChange={(e) => set('retrieval_mode', e.target.value as KnowledgeDraft['retrieval_mode'])}
+                        className="rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700"
+                      >
+                        {RETRIEVAL_MODES.map((m) => (
+                          <option key={m} value={m}>
+                            {t(`search.mode.${m}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="flex gap-3">
+                    <input
+                      type="checkbox"
+                      checked={draft.strict_citations}
+                      onChange={(e) => set('strict_citations', e.target.checked)}
+                      className="mt-1"
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-sm font-medium">{t('settings.knowledge.strict')}</span>
+                      <span className="text-xs text-slate-500 dark:text-slate-400">{t('settings.knowledge.strictHint')}</span>
+                    </span>
+                  </label>
+                  <TextField
+                    label={t('settings.knowledge.minSimilarity')}
+                    hint={t('settings.knowledge.minSimilarityHint')}
+                    value={draft.min_similarity}
+                    error={knowledge.errors.min_similarity}
+                    onChange={(v) => set('min_similarity', v)}
+                  />
+                  <TextField
+                    label={t('settings.knowledge.budget')}
+                    hint={t('settings.knowledge.budgetHint')}
+                    value={draft.knowledge_budget_tokens}
+                    error={knowledge.errors.knowledge_budget_tokens}
+                    onChange={(v) => set('knowledge_budget_tokens', v)}
+                  />
+                </div>
+              </details>
             </>
           )}
         />

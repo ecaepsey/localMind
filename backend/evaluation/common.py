@@ -49,12 +49,14 @@ def add_chunks(repo: DocumentRepository, name: str, chunks: list[Chunk], n: int)
     return document_id
 
 
-def ingest_markdown(repo: DocumentRepository, folder: Path, config: ChunkingConfig) -> int:
+def ingest_markdown(
+    repo: DocumentRepository, folder: Path, config: ChunkingConfig, *, offset: int = 0
+) -> int:
     """Extract and chunk every Markdown file in `folder` with the real pipeline."""
     total = 0
     for n, path in enumerate(sorted(folder.glob("*.md"))):
         chunks = chunk_document(extract(path.read_bytes(), "markdown"), config)
-        add_chunks(repo, path.name, chunks, n)
+        add_chunks(repo, path.name, chunks, offset + n)
         total += len(chunks)
     return total
 

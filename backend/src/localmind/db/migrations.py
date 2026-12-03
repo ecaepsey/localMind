@@ -151,4 +151,75 @@ MIGRATIONS: tuple[Migration, ...] = (
         );
         """,
     ),
+    Migration(
+        4,
+        "conversations_and_knowledge_settings",
+        """
+        CREATE TABLE conversations (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX conversations_updated_at ON conversations (updated_at);
+
+        -- `client_message_id` (user messages) makes sending idempotent. An assistant message
+        -- left 'streaming' by a crash is marked 'interrupted' at startup.
+        CREATE TABLE chat_messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL REFERENCES conversations (id) ON DELETE CASCADE,
+            role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+            content TEXT NOT NULL,
+            status TEXT NOT NULL
+                CHECK (status IN ('streaming', 'complete', 'stopped', 'failed', 'interrupted')),
+            client_message_id TEXT,
+            reply_to TEXT REFERENCES chat_messages (id) ON DELETE CASCADE,
+            model TEXT,
+            knowledge_mode TEXT,
+            retrieval_status TEXT,
+            validation_status TEXT,
+            finish_reason TEXT,
+            error_code TEXT,
+            diagnostics TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            UNIQUE (conversation_id, client_message_id)
+        );
+        CREATE INDEX chat_messages_conversation ON chat_messages (conversation_id, created_at);
+
+        -- Sources given to the model for an assistant message, with a snapshot of their
+        -- metadata. `cited` marks the ones the answer referenced. When a document is deleted,
+        -- the excerpt is erased (deletion policy) and the citation says it is unavailable;
+        -- when it is reprocessed, `chunk_id` becomes NULL and the snapshot is kept, never
+        -- re-linked to new text.
+        CREATE TABLE message_citations (
+            id INTEGER PRIMARY KEY,
+            message_id TEXT NOT NULL REFERENCES chat_messages (id) ON DELETE CASCADE,
+            source_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            cited INTEGER NOT NULL DEFAULT 0,
+            document_id TEXT REFERENCES documents (id) ON DELETE SET NULL,
+            chunk_id INTEGER REFERENCES document_chunks (id) ON DELETE SET NULL,
+            document_deleted INTEGER NOT NULL DEFAULT 0,
+            document_name TEXT NOT NULL,
+            page_start INTEGER,
+            page_end INTEGER,
+            section_title TEXT,
+            section_path TEXT NOT NULL,
+            excerpt TEXT,
+            content_checksum TEXT,
+            UNIQUE (message_id, source_id)
+        );
+        CREATE INDEX message_citations_document ON message_citations (document_id);
+        CREATE INDEX message_citations_chunk ON message_citations (chunk_id);
+        CREATE TRIGGER documents_delete_citations BEFORE DELETE ON documents BEGIN
+            UPDATE message_citations SET excerpt = NULL, document_deleted = 1
+            WHERE document_id = old.id;
+        END;
+
+        -- Knowledge settings of the assistant (Phase 5).
+        ALTER TABLE assistant_config ADD COLUMN knowledge_mode TEXT;
+        ALTER TABLE assistant_config ADD COLUMN knowledge_settings TEXT;
+        """,
+    ),
 )
