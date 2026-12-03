@@ -12,6 +12,12 @@ Every dependency must allow commercial redistribution. This table records the li
 | pydantic, pydantic-settings | MIT |
 | httpx | BSD-3-Clause |
 | SQLite (via Python's stdlib `sqlite3`, bundled with Python) | Public domain |
+| python-multipart | Apache-2.0 |
+| pypdfium2 (Python bindings) | Apache-2.0 / BSD-3-Clause |
+| PDFium (bundled in the pypdfium2 wheel) | BSD-3-Clause / Apache-2.0 |
+| Libraries bundled in the PDFium binary: FreeType, HarfBuzz, ICU, libjpeg-turbo, libpng, libtiff, OpenJPEG, Little CMS, zlib, abseil, AGG, fast_float, highway, simdutf, dragonbox | Permissive (FTL/BSD/MIT/zlib/IJG/Unicode/Apache-2.0); the musl Linux build also bundles libgcc/libstdc++ under the GCC Runtime Library Exception |
+
+PDFium's bundled notices are in the wheel's `pypdfium2-*.dist-info/licenses/` folder (verified for 5.15.2 on 2026-12-03). **The installer must ship these notice files.** PyMuPDF was rejected (AGPL or a paid license).
 
 ## Frontend (bundled)
 

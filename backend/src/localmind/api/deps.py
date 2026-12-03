@@ -7,6 +7,7 @@ from localmind.db import Database
 from localmind.modules.assistant.repository import ConfigRepository
 from localmind.modules.chat.prompt import PromptBuilder
 from localmind.modules.chat.service import ChatService
+from localmind.modules.documents.service import DocumentService
 from localmind.providers.base import AIProvider
 
 
@@ -44,3 +45,11 @@ def get_chat_service(
 
 
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+
+
+def get_document_service(request: Request) -> DocumentService:
+    service: DocumentService = request.app.state.documents
+    return service
+
+
+DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]

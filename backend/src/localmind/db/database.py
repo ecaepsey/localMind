@@ -78,4 +78,10 @@ class Database:
         conn = sqlite3.connect(self.path, autocommit=True, timeout=5.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        # Unicode-aware case folding for searches (SQLite's own lower() is ASCII-only).
+        conn.create_function("casefold", 1, _casefold, deterministic=True)
         return conn
+
+
+def _casefold(value: str | None) -> str | None:
+    return value.casefold() if isinstance(value, str) else value

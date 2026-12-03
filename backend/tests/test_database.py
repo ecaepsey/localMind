@@ -23,7 +23,13 @@ def test_initialize_creates_file_and_applies_all_migrations(tmp_path: Path) -> N
     assert db.initialize() == [m.version for m in MIGRATIONS]
     assert db.path.is_file()
     assert db.schema_version() == len(MIGRATIONS)
-    assert {"schema_migrations", "business_profile", "assistant_config"} <= tables(db)
+    assert {
+        "schema_migrations",
+        "business_profile",
+        "assistant_config",
+        "documents",
+        "document_chunks",
+    } <= tables(db)
 
 
 def test_initialize_is_idempotent(tmp_path: Path) -> None:

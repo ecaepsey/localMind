@@ -5,6 +5,11 @@ import type {
   BusinessProfile,
   ChatStreamEvent,
   ChatStreamRequest,
+  ChunkList,
+  DocumentDetail,
+  DocumentInfo,
+  DocumentList,
+  DocumentStatus,
   HealthResponse,
 } from './types'
 
@@ -13,29 +18,34 @@ const API_BASE = '/api/v1'
 export class ApiError extends Error {
   readonly code: string
   readonly retryable: boolean
+  readonly details: Record<string, unknown>
 
-  constructor(code: string, message: string, retryable: boolean) {
+  constructor(code: string, message: string, retryable: boolean, details: Record<string, unknown> = {}) {
     super(message)
     this.code = code
     this.retryable = retryable
+    this.details = details
   }
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
-  try {
-    const body = (await response.json()) as Partial<ApiErrorBody>
-    if (body.error) return new ApiError(body.error.code, body.error.message, body.error.retryable)
-  } catch {
-    // Not a JSON error envelope (e.g. validation error or proxy failure).
-  }
-  if (response.status === 422) {
+/** An ApiError from an error response: the error envelope if present, else by status. */
+function fromErrorBody(status: number, body: unknown): ApiError {
+  const error = (body as Partial<ApiErrorBody> | null)?.error
+  if (error) return new ApiError(error.code, error.message, error.retryable, error.details)
+  if (status === 422) {
     return new ApiError('invalid_request', 'The request was rejected as invalid.', false)
   }
-  return new ApiError(
-    'http_error',
-    `The server responded with an error (${response.status}).`,
-    response.status >= 500,
-  )
+  return new ApiError('http_error', `The server responded with an error (${status}).`, status >= 500)
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let body: unknown = null
+  try {
+    body = await response.json()
+  } catch {
+    // Not a JSON error envelope (e.g. a proxy failure).
+  }
+  return fromErrorBody(response.status, body)
 }
 
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -48,6 +58,16 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
   }
   if (!response.ok) throw await toApiError(response)
   return (await response.json()) as T
+}
+
+async function requestNoContent(path: string, init: RequestInit): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE}${path}`, init)
+  } catch {
+    throw new ApiError('network_error', 'Could not reach the LocalMind server.', true)
+  }
+  if (!response.ok) throw await toApiError(response)
 }
 
 function putJson<T>(path: string, body: T): Promise<T> {
@@ -76,6 +96,82 @@ export function getAssistantConfig(signal?: AbortSignal): Promise<AssistantConfi
 
 export function saveAssistantConfig(config: AssistantConfig): Promise<AssistantConfig> {
   return putJson('/assistant', config)
+}
+
+export interface DocumentQuery {
+  q?: string
+  status?: DocumentStatus
+  offset?: number
+  limit?: number
+}
+
+export function listDocuments(query: DocumentQuery = {}, signal?: AbortSignal): Promise<DocumentList> {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  const search = params.toString()
+  return requestJson<DocumentList>(`/documents${search ? `?${search}` : ''}`, { signal })
+}
+
+export function getDocument(id: string, signal?: AbortSignal): Promise<DocumentDetail> {
+  return requestJson<DocumentDetail>(`/documents/${encodeURIComponent(id)}`, { signal })
+}
+
+export function getDocumentChunks(
+  id: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ChunkList> {
+  return requestJson<ChunkList>(`/documents/${encodeURIComponent(id)}/chunks?offset=${offset}&limit=${limit}`, {
+    signal,
+  })
+}
+
+export function retryDocument(id: string): Promise<DocumentInfo> {
+  return requestJson<DocumentInfo>(`/documents/${encodeURIComponent(id)}/retry`, { method: 'POST' })
+}
+
+export function reprocessDocument(id: string): Promise<DocumentInfo> {
+  return requestJson<DocumentInfo>(`/documents/${encodeURIComponent(id)}/reprocess`, { method: 'POST' })
+}
+
+export function deleteDocument(id: string): Promise<void> {
+  return requestNoContent(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/**
+ * Upload one file as multipart field `file`. Uses XMLHttpRequest because fetch cannot report
+ * upload progress. `onProgress` receives a fraction from 0 to 1.
+ */
+export function uploadDocument(
+  file: File,
+  onProgress: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<DocumentInfo> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE}/documents`)
+    xhr.responseType = 'json'
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total)
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(1)
+        resolve(xhr.response as DocumentInfo)
+      } else {
+        reject(fromErrorBody(xhr.status, xhr.response))
+      }
+    }
+    xhr.onerror = () => reject(new ApiError('network_error', 'Could not reach the LocalMind server.', true))
+    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'))
+    signal?.addEventListener('abort', () => xhr.abort(), { once: true })
+    const form = new FormData()
+    form.append('file', file, file.name)
+    xhr.send(form)
+  })
 }
 
 /**

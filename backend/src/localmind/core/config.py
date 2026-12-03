@@ -2,8 +2,9 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,9 +36,36 @@ class Settings(BaseSettings):
     static_dir: Path | None = None
     # Directory for the database and other persistent data. Defaults to the OS user data folder.
     data_dir: Path | None = None
+    # Uploaded documents. Defaults to `documents/` inside the data directory.
+    documents_dir: Path | None = None
+
+    max_upload_mb: int = Field(default=50, ge=1, le=1024)
+    # Chunking, in estimated tokens (see core/tokens.py).
+    chunk_target_tokens: int = Field(default=400, ge=50)
+    chunk_overlap_tokens: int = Field(default=50, ge=0)
+    chunk_max_tokens: int = Field(default=512, ge=50)
+    # Documents processed at the same time, and the time allowed for one document.
+    processing_concurrency: int = Field(default=1, ge=1, le=8)
+    processing_timeout_seconds: float = Field(default=300.0, gt=0)
+
+    @model_validator(mode="after")
+    def _check_chunk_sizes(self) -> Self:
+        if not self.chunk_overlap_tokens < self.chunk_target_tokens <= self.chunk_max_tokens:
+            raise ValueError(
+                "Chunk sizes must satisfy chunk_overlap_tokens < chunk_target_tokens "
+                "<= chunk_max_tokens"
+            )
+        return self
 
     def resolved_data_dir(self) -> Path:
         return self.data_dir or default_data_dir()
+
+    def resolved_documents_dir(self) -> Path:
+        return self.documents_dir or self.resolved_data_dir() / "documents"
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_mb * 1024 * 1024
 
 
 def default_data_dir() -> Path:

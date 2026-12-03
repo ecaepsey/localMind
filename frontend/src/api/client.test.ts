@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, getBusinessProfile, saveAssistantConfig } from './client'
+import {
+  ApiError,
+  deleteDocument,
+  getBusinessProfile,
+  listDocuments,
+  retryDocument,
+  saveAssistantConfig,
+  uploadDocument,
+} from './client'
 
 const CONFIG = { name: 'Aida', system_prompt: '', responsibilities: [], response_rules: ['R'] }
 
@@ -35,5 +43,112 @@ describe('configuration client', () => {
   it('reports an unreachable server as a retryable network error', async () => {
     stubFetch(new TypeError('Failed to fetch'))
     await expect(getBusinessProfile()).rejects.toMatchObject({ code: 'network_error', retryable: true })
+  })
+})
+
+describe('documents client', () => {
+  it('builds the list query, leaving out empty values', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ items: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+    await listDocuments({ q: 'руководство', offset: 25, limit: 25, status: undefined })
+    expect(fetchMock.mock.calls[0]).toEqual([
+      '/api/v1/documents?q=%D1%80%D1%83%D0%BA%D0%BE%D0%B2%D0%BE%D0%B4%D1%81%D1%82%D0%B2%D0%BE&offset=25&limit=25',
+      { signal: undefined },
+    ])
+    await listDocuments({ q: '' })
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/documents')
+  })
+
+  it('deletes with no response body', async () => {
+    const fetchMock = stubFetch(new Response(null, { status: 204 }))
+    await expect(deleteDocument('abc')).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/documents/abc', { method: 'DELETE' })
+  })
+
+  it('keeps error details', async () => {
+    const body = {
+      error: { code: 'document_not_failed', message: 'Only failed.', retryable: false, details: { x: 1 } },
+    }
+    stubFetch(Response.json(body, { status: 409 }))
+    await expect(retryDocument('abc')).rejects.toMatchObject({ code: 'document_not_failed', details: { x: 1 } })
+  })
+})
+
+class FakeXhr {
+  static last: FakeXhr
+  method = ''
+  url = ''
+  status = 0
+  response: unknown = null
+  responseType = ''
+  body: FormData | null = null
+  upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
+    onprogress: null,
+  }
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  onabort: (() => void) | null = null
+
+  constructor() {
+    FakeXhr.last = this
+  }
+  open(method: string, url: string) {
+    this.method = method
+    this.url = url
+  }
+  send(body: FormData) {
+    this.body = body
+  }
+  abort() {
+    this.onabort?.()
+  }
+  respond(status: number, response: unknown) {
+    this.status = status
+    this.response = response
+    this.onload?.()
+  }
+}
+
+describe('uploadDocument', () => {
+  const file = new File(['# Guide'], 'guide.md', { type: 'text/markdown' })
+
+  it('posts the file as multipart field "file" and reports progress', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+    const progress: number[] = []
+    const promise = uploadDocument(file, (p) => progress.push(p))
+    const xhr = FakeXhr.last
+    expect([xhr.method, xhr.url]).toEqual(['POST', '/api/v1/documents'])
+    expect((xhr.body?.get('file') as File).name).toBe('guide.md')
+    xhr.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 })
+    xhr.respond(201, { id: 'abc', status: 'uploaded' })
+    await expect(promise).resolves.toEqual({ id: 'abc', status: 'uploaded' })
+    expect(progress).toEqual([0.5, 1])
+  })
+
+  it('rejects with the error envelope, including details', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+    const promise = uploadDocument(file, () => {})
+    FakeXhr.last.respond(409, {
+      error: { code: 'document_duplicate', message: 'Dup.', retryable: false, details: { filename: 'a.md' } },
+    })
+    await expect(promise).rejects.toMatchObject({ code: 'document_duplicate', details: { filename: 'a.md' } })
+  })
+
+  it('reports network failures and plain HTTP errors', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+    const failed = uploadDocument(file, () => {})
+    FakeXhr.last.onerror?.()
+    await expect(failed).rejects.toMatchObject({ code: 'network_error', retryable: true })
+    const proxy = uploadDocument(file, () => {})
+    FakeXhr.last.respond(502, null)
+    await expect(proxy).rejects.toMatchObject({ code: 'http_error', retryable: true })
+  })
+
+  it('aborts when the signal fires', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXhr)
+    const controller = new AbortController()
+    const promise = uploadDocument(file, () => {}, controller.signal)
+    controller.abort()
+    await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
   })
 })

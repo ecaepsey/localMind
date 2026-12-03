@@ -16,13 +16,21 @@ class AppError(Exception):
     """An error with a stable machine-readable code, rendered as the standard error envelope."""
 
     def __init__(
-        self, code: str, message: str, *, status_code: int = 400, retryable: bool = False
+        self,
+        code: str,
+        message: str,
+        *,
+        status_code: int = 400,
+        retryable: bool = False,
+        details: dict[str, object] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status_code = status_code
         self.retryable = retryable
+        # Optional machine-readable context, e.g. the existing document for a duplicate.
+        self.details = details
 
 
 def provider_error_to_app_error(exc: ProviderError) -> AppError:
@@ -48,7 +56,14 @@ def provider_error_to_app_error(exc: ProviderError) -> AppError:
 
 
 def error_body(err: AppError) -> dict[str, object]:
-    return {"error": {"code": err.code, "message": err.message, "retryable": err.retryable}}
+    body: dict[str, object] = {
+        "code": err.code,
+        "message": err.message,
+        "retryable": err.retryable,
+    }
+    if err.details is not None:
+        body["details"] = err.details
+    return {"error": body}
 
 
 def register_error_handlers(app: FastAPI) -> None:

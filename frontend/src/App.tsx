@@ -1,6 +1,8 @@
 import { useCallback, useRef } from 'react'
 import { StatusBadge } from './components/StatusBadge'
 import { ChatView } from './features/chat/ChatView'
+import { DocumentPage } from './features/documents/DocumentPage'
+import { KNOWLEDGE_PATH, KnowledgeBasePage } from './features/documents/KnowledgeBasePage'
 import { useChat } from './features/chat/useChat'
 import { SettingsPage } from './features/settings/SettingsPage'
 import { useI18n } from './i18n/context'
@@ -14,6 +16,9 @@ export default function App() {
   const chat = useChat()
   const path = usePathname()
   const onSettings = path === SETTINGS_PATH
+  const onKnowledge = path === KNOWLEDGE_PATH || path.startsWith(`${KNOWLEDGE_PATH}/`)
+  const documentId = path.startsWith(`${KNOWLEDGE_PATH}/`) ? path.slice(KNOWLEDGE_PATH.length + 1) : null
+  const onChat = !onSettings && !onKnowledge
   const settingsDirty = useRef(false)
   const onDirtyChange = useCallback((dirty: boolean) => {
     settingsDirty.current = dirty
@@ -30,8 +35,11 @@ export default function App() {
         <h1 className="text-base font-semibold">LocalMind</h1>
         <StatusBadge />
         <nav className="ml-auto flex items-center gap-1 text-sm">
-          <NavLink active={!onSettings} onClick={() => go('/')}>
+          <NavLink active={onChat} onClick={() => go('/')}>
             {t('nav.chat')}
+          </NavLink>
+          <NavLink active={onKnowledge} onClick={() => go(KNOWLEDGE_PATH)}>
+            {t('nav.knowledge')}
           </NavLink>
           <NavLink active={onSettings} onClick={() => go(SETTINGS_PATH)}>
             {t('nav.settings')}
@@ -49,7 +57,7 @@ export default function App() {
             </option>
           ))}
         </select>
-        {!onSettings && (
+        {onChat && (
           <button
             onClick={chat.reset}
             disabled={chat.messages.length === 0}
@@ -61,6 +69,10 @@ export default function App() {
       </header>
       {onSettings ? (
         <SettingsPage onDirtyChange={onDirtyChange} />
+      ) : documentId ? (
+        <DocumentPage key={documentId} id={documentId} />
+      ) : onKnowledge ? (
+        <KnowledgeBasePage />
       ) : (
         <ChatView
           messages={chat.messages}

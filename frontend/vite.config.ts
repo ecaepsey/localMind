@@ -15,7 +15,9 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api': { target: BACKEND_DEV_URL, changeOrigin: true },
+      // The backend rejects state-changing requests whose Origin differs from the Host, so the
+      // dev proxy presents them as coming from the backend's own origin.
+      '/api': { target: BACKEND_DEV_URL, changeOrigin: true, headers: { origin: BACKEND_DEV_URL } },
     },
   },
   test: {

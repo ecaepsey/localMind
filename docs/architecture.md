@@ -21,6 +21,7 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | `providers/fake.py` | Deterministic provider for tests and offline UI work. |
 | `db/` | SQLite access via stdlib `sqlite3` and the built-in migration runner (ADR 0005). Migrations run at startup. |
 | `modules/assistant/` | `BusinessProfile` and `AssistantConfiguration` models, `ConfigRepository`, and the `/business-profile` and `/assistant` API. No provider or model dependency. |
+| `modules/documents/` | Knowledge base documents (ADR 0006): `upload.py` (streamed multipart), `storage.py` (files), `repository.py` (SQLite), `extraction/` (PDF, Markdown, text), `chunking.py`, `pipeline.py` + `isolation.py` (one file in a child process), `worker.py` (queue dispatcher), `service.py`, `router.py`. No provider dependency. |
 | `modules/chat/` | Request schemas, `PromptBuilder` (system message layout, context trimming), `ChatService`, SSE encoding, router. |
 | `modules/system/` | `/health` and `/models`. |
 
@@ -42,11 +43,28 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 - An install that was never configured uses preferred language "Русский" and generic Russian responsibilities and response rules (`DEFAULT_*` in `modules/assistant/models.py`). Unsaved settings read as these defaults; once saved, the stored values are used, even if empty.
 - The configuration has no link to the model, so changing `LOCALMIND_DEFAULT_MODEL` or the per-request `model` never changes it.
 
+### Documents
+
+```
+upload (multipart, streamed) → .incoming/{random}.part (SHA-256, size limit)
+  → content check → duplicate check → {documents_dir}/{id}/original.ext → row 'uploaded'
+  → dispatcher claims → child process: extract → chunk → result
+  → one transaction: replace chunks + 'processed' (or 'failed' with a code)
+```
+
+- Files live in `LOCALMIND_DOCUMENTS_DIR` (default `documents/` in the data directory). Directories are 0700 and files 0600 on POSIX. The API never returns paths.
+- States: `uploaded` (waiting), `processing`, `processed` (text extracted and chunked; **not** embedded), `failed` (`error_code` + `error_message`).
+- `POST /api/v1/documents` (field `file`, one file), `GET /documents` (`q`, `status`, `offset`, `limit`, plus `stats` and `max_upload_bytes`), `GET /documents/{id}`, `/status`, `/chunks`, `POST /{id}/retry`, `POST /{id}/reprocess`, `DELETE /{id}`.
+- Chunk metadata for citations: `page_start`/`page_end` (PDF), `section_title`/`section_path` (Markdown headings, PDF bookmarks), `chunk_index`, `token_count`, `content_checksum`.
+- Chunking (`chunking.py`): whole blocks are packed up to 400 estimated tokens. Oversized blocks are split at sentences, then lines, then words, then characters. Code is split at lines, with its fences repeated. A 50-token overlap of whole sentences is added, never from code. The 512-token maximum is never exceeded. Parts are always exact slices of the extracted text.
+
 ### Error envelope
 
 ```json
 {"error": {"code": "ai_runtime_unavailable", "message": "...", "retryable": true}}
 ```
+
+An optional `details` object carries machine-readable context, for example the existing document for `document_duplicate` or `max_bytes` for `file_too_large`.
 
 ## Frontend (`frontend/src/`)
 
@@ -55,9 +73,10 @@ The dependency direction is router → service → `AIProvider` protocol. Concre
 | `api/` | Typed contracts that mirror the backend, plus the fetch client. |
 | `lib/sse.ts` | Incremental SSE parser (`EventSource` cannot POST). |
 | `features/chat/` | Reducer-based chat state, `useChat` hook (streaming, stop, retry), UI components. |
+| `features/documents/` | Knowledge Base page (`/knowledge`: drag-and-drop uploads over XHR with progress, counters, search, paginated table, auto-refresh while processing) and document page (`/knowledge/{id}`: facts, errors, retry/reprocess/delete, text preview, technical details with chunks). |
 | `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
 | `i18n/` | UI translations (Russian default, English), `I18nProvider` and `useI18n`, with the choice stored in `localStorage`. API errors are translated by their stable `code`. English shows the server's message, which can be more specific. |
-| `lib/navigation.ts` | Minimal `pushState` routing (`/` and `/settings`). The backend serves `index.html` for any non-API path. |
+| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/settings`, `/knowledge`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 
 Model output is rendered as Markdown with raw HTML disabled.
@@ -67,9 +86,10 @@ Model output is rendered as Markdown with raw HTML disabled.
 - The server binds to `127.0.0.1` only.
 - `TrustedHostMiddleware` rejects foreign `Host` headers, which blocks DNS-rebinding access from malicious websites.
 - No CORS headers are sent, so cross-origin pages cannot read responses.
-- Message content is never logged.
+- Message content and document text are never logged; document logs carry IDs, sizes, counts and error codes only.
+- Uploaded files are untrusted: never executed, parsed in a time-limited child process, stored under generated names with owner-only permissions, and never sent anywhere.
 - There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase.
-- State-changing endpoints use `PUT`/`POST` with a JSON body. Cross-site pages cannot send `PUT` or JSON `POST` to localhost without a CORS preflight, which the server never approves.
+- `SameOriginMiddleware` rejects any `POST`/`PUT`/`PATCH`/`DELETE` to `/api/` whose `Origin` header does not match the `Host` (403 `cross_origin_request`). This matters because a multipart upload or a body-less `POST` needs no CORS preflight. Requests without `Origin` (curl, local scripts) are allowed. The Vite dev proxy rewrites `Origin` to the backend's.
 
 ## Installation-driven decisions
 

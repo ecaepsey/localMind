@@ -2,7 +2,7 @@
 
 LocalMind is a self-hosted AI platform for businesses: a private AI assistant that runs entirely on your own hardware. The philosophy is **Download. Install. Run.**
 
-> **Status:** Phase 1 (Local AI Core) is in development. See [docs/progress.md](docs/progress.md).
+> **Status:** Phase 3 (technical document management) is implemented. See [docs/progress.md](docs/progress.md).
 > There is no installer yet. The steps below are for developers.
 
 ## Requirements (development)
@@ -49,9 +49,14 @@ See [.env.example](.env.example) for the full list. The most useful ones:
 - `LOCALMIND_DEFAULT_MODEL` sets the chat model (default `qwen3:1.7b`).
 - `LOCALMIND_OLLAMA_BASE_URL` sets the Ollama address (default `http://127.0.0.1:11434`).
 - `LOCALMIND_PORT` sets the port (default `8080`).
-- `LOCALMIND_DATA_DIR` sets where the database is stored (default: the OS user data folder, for example `~/Library/Application Support/LocalMind` on macOS).
+- `LOCALMIND_DATA_DIR` sets where the database and documents are stored (default: the OS user data folder, for example `~/Library/Application Support/LocalMind` on macOS).
+- `LOCALMIND_MAX_UPLOAD_MB` sets the largest accepted document (default `50`).
 
 The business profile and assistant (name, responsibilities, response rules, custom prompt) are configured on the **Settings** page at http://127.0.0.1:8080/settings. Changes apply to the next message. Out of the box the assistant and the interface are in Russian. Set another preferred language in Settings, or switch the interface with the EN/RU selector.
+
+## Knowledge base
+
+Upload PDF, Markdown (.md) or text (.txt) documents on the **Knowledge base** page at http://127.0.0.1:8080/knowledge. Drag files in or pick several at once. Each file is stored on this computer, its text is extracted and split into chunks in the background, and its status goes from *Waiting* to *Processing* to *Ready*. Failed documents show the reason and can be retried. Everything works offline. Scanned PDFs without a text layer are not supported yet. The assistant does not use documents in its answers yet; that comes in a later phase.
 
 ## Testing
 

@@ -24,6 +24,7 @@ from typing import Literal
 
 from localmind.core.config import Settings
 from localmind.core.errors import AppError
+from localmind.core.tokens import count_tokens
 from localmind.modules.assistant.models import AssistantConfiguration, BusinessProfile
 from localmind.providers.base import ChatMessage
 
@@ -34,21 +35,8 @@ _MESSAGE_OVERHEAD_TOKENS = 4
 
 
 def estimate_tokens(text: str) -> int:
-    """Rough token estimate used until a real tokenizer is wired in.
-
-    Measured on Qwen3: English averages ~4.6 characters per token and Russian ~2.8. ASCII is
-    counted at 4 characters per token, Cyrillic at 2.5, and anything else at 1, so the estimate
-    errs on the high side and trimming never overflows the context.
-    """
-    ascii_chars = cyrillic_chars = other_chars = 0
-    for char in text:
-        if char.isascii():
-            ascii_chars += 1
-        elif "Ѐ" <= char <= "ӿ":
-            cyrillic_chars += 1
-        else:
-            other_chars += 1
-    return ascii_chars // 4 + (cyrillic_chars * 2) // 5 + other_chars + _MESSAGE_OVERHEAD_TOKENS
+    """Estimated tokens for one chat message (see core/tokens.py), including its overhead."""
+    return count_tokens(text) + _MESSAGE_OVERHEAD_TOKENS
 
 
 def prompt_language(preferred_language: str) -> PromptLanguage:
