@@ -48,6 +48,8 @@ class DocumentProcessor:
         self._wake = asyncio.Event()
         self._dispatcher: asyncio.Task[None] | None = None
         self._jobs: dict[str, asyncio.Task[None]] = {}
+        # Called after a document's chunks were saved (e.g. to start indexing them).
+        self.on_processed: Callable[[], None] | None = None
 
     async def start(self) -> None:
         requeued = await asyncio.to_thread(self.repository.requeue_interrupted)
@@ -123,6 +125,8 @@ class DocumentProcessor:
                     chunking_config=self.config.to_json(),
                 )
                 outcome = f"processed, {len(result.chunks)} chunks"
+                if saved and self.on_processed is not None:
+                    self.on_processed()
             else:
                 saved = await asyncio.to_thread(
                     self.repository.fail,

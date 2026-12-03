@@ -193,3 +193,135 @@ Rule-following and model choice:
 - [ ] Guard against thinking-only models such as the `qwen3:4b` tag. Their template ignores `think: false`, so their reasoning leaks into the reply. It can be detected from the chat template. Proposed: force `think: true` for such models and keep the reasoning out of the reply.
 - [ ] With reasoning on, qwen3:4b can use up `max_response_tokens` and return an empty answer.
 - [ ] Decide the default model: 1.7b (fast, weak on rules and facts), 4b (better rules, 5 to 14 s per answer), or evaluate Qwen's non-reasoning 4B Instruct build.
+
+## Phase 4: Embeddings and hybrid search (in progress, approved 2026-12-03)
+
+Objective: a fully local retrieval engine. Embed document chunks with a local model through Ollama, store vectors in SQLite, and search by meaning, by keyword and by both. Out of scope: using results in chat (Phase 5), rerankers, OCR, external services.
+
+Decisions (approved 2026-12-03):
+- **sqlite-vec** (MIT/Apache-2.0) for vector search; `chunk_embeddings.vector` (float32) stays the source of truth, so the vector table can be rebuilt and sqlite-vec could be replaced without re-embedding. If the extension cannot load, keyword search keeps working and search responses say so.
+- **BGE-M3** (MIT, 1.16 GB, 1024 dimensions) through Ollama `/api/embed`, configured with `LOCALMIND_EMBEDDING_MODEL`; installed from the browser.
+- Embeddings are keyed by **chunk content checksum per index**; indexing state is derived from the data (no job table). Unchanged text is never re-embedded, and deleted or reprocessed chunks can never be returned because every search joins back to current chunks.
+- **One index per embedding model version** (name + Ollama digest). A model change builds a new index while the old one serves searches, then switches.
+- Partly indexed documents are searchable for their finished chunks; responses carry an `index_incomplete` warning.
+
+| Task | Status | Verification |
+|---|---|---|
+| T1 Embedding provider | ✅ Done | `providers/embeddings.py` (interface, response validation), `providers/ollama_embeddings.py` (`/api/embed` batches with `keep_alive`, `/api/tags` model info, `/api/pull` progress), `providers/fake_embeddings.py` (deterministic hashed bag of words). 23 tests: single/batch, payload, invalid responses (count, shape, mixed dimensions, non-numeric, NaN), expected dimension, missing model, chat-only model, runtime down, timeout, untagged names, pull progress/errors/interruption/cancel. |
+| T2 Vector storage | ✅ Done | sqlite-vec loaded only for connections that need it (`transaction(vector=True)`, ~3 ms), with a graceful "unavailable" state. Migration 3: FTS5 `chunk_search` with sync triggers and backfill, `embedding_indexes` (one active, one building), `chunk_embeddings` (unique per index and checksum), `indexing_failures`. `IndexStore`: create/activate/discard indexes with per-index `vec_<id>` tables, add embeddings (normalized, dimension-checked, duplicates ignored), nearest neighbours (deterministic ties), pending chunks, next document, progress, prune, rebuild from stored vectors, failures. 15 tests, including persistence after reopen, index isolation, wrong dimensions, orphan pruning, keyword-index triggers and migration backfill of Phase 3 chunks. |
+| T3 Background indexing | ✅ Done | `KnowledgeIndexer`: resolves the target index for the configured model (measures the dimension, creates an index, rebuilds on a model or version change and switches when complete), embeds batches of `LOCALMIND_EMBEDDING_BATCH_SIZE`, waits for chat between batches (`core/activity.py`, up to 30 s), pauses without failing documents when the model or runtime is missing, records failures, prunes unused embeddings when idle. 13 tests: existing documents, new documents, unchanged text not re-embedded, missing model then install, runtime down, failure and retry, wrong dimension, interrupted run resumes without duplicates, delete during indexing, model change keeps the old index until the new one is ready, model version update, chat model rejected as unsupported, yielding to chat. |
+| T4 Keyword search | ✅ Done | `keyword.py`: every term a quoted FTS5 phrase (identifiers match exactly, user operators are inert), OR-combined, BM25-ranked with section headings weighted 0.5; Cyrillic words of 5+ letters searched by stem prefix; small English/Russian stopword lists. |
+| T5 Semantic and hybrid retrieval | ✅ Done | `RetrievalService.search(query, top_k, mode, document_ids)`: semantic via the active index (query embedded by the index's model), keyword via FTS5, Reciprocal Rank Fusion (k=60) with deterministic ties, explicit `effective_mode` and warnings on fallback, `semantic_search_unavailable` (503) in semantic-only mode, limits on query length and `top_k`, per-stage timings. 37 tests for T4/T5: identifiers (`ERR_CONNECTION_TIMEOUT`, `HTTP 502`, `POST /api/v1/payments`, `DEVICE-X200`, `DatabaseConnectionException`), Russian word forms, headings, hostile query syntax, semantic ranking, fusion and dedup, determinism, top-k and document filter, threshold, deleted and reprocessed documents, fallbacks (missing model, runtime down, nothing indexed, no extension), incomplete index warning, empty knowledge base, invalid input. 326 backend tests pass. |
+| T6 API and UI | ✅ Done (browser check pending) | API: `GET /knowledge/status`, `POST /knowledge/search`, `GET /knowledge/indexing?document_id=…`, `POST /knowledge/reindex` (`rebuild` re-embeds into a new index while the current one serves), `POST /documents/{id}/reindex`, `GET /embeddings/model`, `POST /embeddings/model/download` (202; 409 `download_in_progress`). Processed documents notify the indexer; deletes and reprocessing trigger pruning. Chat marks itself busy so indexing yields. Settings `LOCALMIND_EMBEDDING_*` and `LOCALMIND_SEARCH_*`. UI: a search-model card on the Knowledge Base page (ready / needs installing with its size and a confirmation / download progress / runtime down / unsupported model / rebuild progress), a "Ready for search" counter and a Search column in plain language, readiness and "Prepare again" on the document page, and `/knowledge/search` (results with document, page and section, open document, search time, warnings; an Advanced section with mode, number of results and diagnostic scores). Russian and English. 17 API tests (automatic indexing and search, identifiers, deleted documents, validation, cross-origin, reindex and rebuild, indexing failure separate from processing, browser install flow with a 409 for a second download, failed download retry, persistence after restart without re-embedding); 8 frontend tests. Real run: the Phase 3 database upgraded with migration 3, BGE-M3 installed through `POST /embeddings/model/download` (1.16 GB in ~2.5 min), and the 8 existing documents were indexed without re-uploading. Three were deleted mid-indexing, and their embeddings were pruned. |
+| T7 Evaluation | ✅ Done | `backend/evaluation/`: 10 synthetic documents (API reference, two terminal manuals with a conflicting E-502, troubleshooting, Linux and Windows deployment, returns procedure, incident response, HR, scanner; English and Russian) and 44 labelled queries (`queries.json`: 7 exact identifiers, 3 endpoints, 7 English paraphrases, 6 Russian, 6 cross-language, 3 ambiguous, 12 unrelated). `evaluate_retrieval.py` indexes them with the real model, optionally adds 2,000 look-alike distractor chunks, and reports Recall@5, MRR, rank 1, results per category and the similarity of unrelated queries. Results and the resulting tuning are below. |
+| T8 Benchmark | ✅ Done (BGE-M3 at 10,000 chunks not measured) | `evaluation/benchmark.py` (results below). On the owner's request it defaults to the small `all-minilm` (46 MB, Apache-2.0, English only) and real indexing up to 1,000 chunks, because full real-model runs overheated the laptop. Opt-in integration tests also default to `all-minilm` (`LOCALMIND_TEST_EMBEDDING_MODEL`); the multilingual check runs only with a multilingual model. The benchmark found that the `index_incomplete` check counted progress over every chunk on each search (+70 ms at 50,000 chunks). The app now uses the indexer's "caught up" flag, with a cheap database query as a fallback. |
+| T9 Verification and docs | ✅ Done (browser check pending) | `scripts/check.sh`: 356 backend and 51 frontend tests pass, lint/types/build clean. Integration: 4 pass with all-minilm (1 skipped: multilingual check), and the real-model search test runs with every non-loopback connection blocked. A real server on the Phase 3 data reported model ready, 5 documents indexed and 45 embeddings after restarts. Hybrid search worked (1.4 s on a cold model load) and no query text appeared in the logs. ADR 0007, `architecture.md`, `README.md`, `licenses.md` (sqlite-vec, BGE-M3), `.env.example` updated. |
+
+### Retrieval evaluation (BGE-M3 via Ollama 0.40.19, 2026-12-03)
+Dataset: 10 synthetic documents (44 chunks at the default 400/50/512 chunking), 32 answerable and 12 unrelated queries. "With distractors" adds 2,000 look-alike catalog chunks (codes such as `SCN-170`, `E-1310`, `DEVICE-X2005`). A result is relevant if it comes from an expected document and contains the expected text.
+
+| Mode | Recall@5 | MRR@5 | Rank 1 | Recall@5 with distractors | MRR@5 with distractors | Rank 1 with distractors |
+|---|---|---|---|---|---|---|
+| Semantic only | 1.00 | 0.97 | 0.94 | 0.94 | 0.91 | 0.88 |
+| Keyword only | 0.81 | 0.77 | 0.75 | 0.81 | 0.75 | 0.69 |
+| **Hybrid (default)** | **1.00** | **0.98** | **0.97** | **0.97** | **0.94** | **0.91** |
+
+By category, with distractors (semantic / keyword / hybrid, Recall@5):
+
+| Category | Semantic | Keyword | Hybrid |
+|---|---|---|---|
+| Exact identifiers (7) | 7/7 | 7/7 | 7/7 |
+| API endpoints (3) | 3/3 | 3/3 | 3/3 |
+| English paraphrases (7) | 6/7 | 6/7 | 7/7 |
+| Russian (6) | 6/6 | 6/6 | 6/6 |
+| Cross-language (6) | 6/6 | 1/6 | 6/6 |
+| Ambiguous (3) | 2/3 | 3/3 | 2/3 |
+
+Tuning, with distractors (hybrid):
+
+| Keyword matches counted in hybrid | Keyword weight | Recall@5 | MRR@5 | Rank 1 |
+|---|---|---|---|---|
+| any query word (initial design) | 1.0 | 0.94 | 0.86 | 0.81 |
+| any query word | 0.5 / 0.25 | 0.91 | 0.84–0.85 | 0.81 |
+| only identifier-like terms | 1.0 | 0.94 | 0.91 | 0.88 |
+| **every query word (adopted)** | **1.0** | **0.97** | **0.94** | **0.91** |
+
+Findings:
+- **Hybrid with "any word" keyword matches was worse than semantic alone** (Recall@5 0.91 against 1.00 on the clean set). Any chunk sharing one common word ("shop", "server") with the query appeared in both lists and outranked the semantic best match. Neither a lower keyword weight nor RRF k (10 or 60) fixed this. Counting a keyword match only when the chunk contains every query word made hybrid the best mode. That is now the default (`LOCALMIND_SEARCH_HYBRID_KEYWORD_SCOPE=all`). Keyword-only mode and the keyword fallback still match any word.
+- An earlier run reported that weights had no effect. That was my bug: the weighted-fusion change had not been applied. The weight results above are from the corrected code, and a unit test now covers it.
+- Keyword search is what rescued "card reader does not respond on the X200" among look-alike distractors, where semantic search lost it. That is the case hybrid exists for.
+- BGE-M3 handles Russian and cross-language queries well (6/6 each). Keyword search cannot cross languages (1/6), so hybrid relies on the semantic side there.
+- The one hybrid miss with distractors is "battery replacement": the text says "Replace the battery", so not every word matches, and semantic search ranked distractors about batteries higher.
+- **No similarity threshold separates unrelated questions.** Top-1 cosine similarity was 0.27–0.49 for the 12 unrelated queries and 0.43–0.75 for answerable ones. Near-topic questions such as "how do I connect a printer to Windows 11" score like real answers. Search therefore always returns the top results, and there is no default threshold. Phase 5 needs another signal (for example the model judging relevance) before answering "not in the documents".
+- Without a threshold, unrelated queries return 5 results in semantic and hybrid mode. In keyword mode they return few or none.
+
+### Performance benchmark (2026-12-03)
+Hardware: Apple M4 Pro (14 cores), 24 GB RAM, macOS 26.6.2, Metal GPU through Ollama 0.40.19. Synthetic chunks of about 1,000 characters, half English and half Russian. Medians of 8 queries × 3 rounds. "Random vectors" rows use generated vectors of the model's dimension to measure search speed without embedding 50,000 chunks.
+
+Indexing and query embedding:
+
+| Model | Chunks | Indexing | Chunks per second | Incremental (+1%) | Cold first query | Warm query embedding | Model memory in Ollama |
+|---|---|---|---|---|---|---|---|
+| BGE-M3 (1024 dimensions) | 100 | 6.1 s | 16 | 0.1 s | 582 ms | 19 ms | 690 MB |
+| BGE-M3 | 1,000 | 55.6 s | 18 | 0.5 s (10 chunks) | 591 ms | 19 ms | 690 MB |
+| BGE-M3 | 10,000 | not measured (stopped: laptop overheating; about 9–10 min estimated) | | | | | |
+| all-minilm (384 dimensions) | 1,000 | 5.7 s | 175 | 0.1 s | 294 ms | 9 ms | 26 MB |
+
+Search (all-minilm query embedding; vector search time depends on the dimension, so BGE-M3 is somewhat slower per vector):
+
+| Chunks | Vectors | Vector search | Keyword search | Hybrid end to end | Database size | Process memory (max RSS) |
+|---|---|---|---|---|---|---|
+| 1,000 | model | 2.4 ms | 1.3 ms | 15 ms | 15.7 MB | 84 MB |
+| 10,000 | random | 6.1 ms | 7.2 ms | 29 ms | 103 MB | 132 MB |
+| 50,000 | random | 21 ms | 31 ms¹ | 34 ms | 515 MB | 294 MB |
+
+¹ Keyword-only mode, worst case: the synthetic chunks share one small vocabulary, so every chunk matches. Hybrid uses the "every word" keyword rule (0.7 ms).
+
+At 1,000 chunks with BGE-M3, vector search took 3.6 ms and hybrid end to end 26 ms.
+
+Chat while indexing: time to the first chat token was 23 ms idle and 22 ms while 400 chunks were being indexed (qwen3:1.7b, all-minilm). Indexing waits for the answer between batches.
+
+Against the targets (engineering targets, measured on this machine only):
+- ✅ Warm query embedding under 500 ms: 19 ms (BGE-M3), 9 ms (all-minilm).
+- ✅ Search over 10,000 chunks under 200 ms: 6 ms vector, 29 ms hybrid end to end.
+- ✅ Warm end-to-end retrieval under 1 s: 26 ms (BGE-M3, 1,000 chunks); 34 ms at 50,000 chunks.
+- ✅ Indexing does not block: chat first token unchanged.
+- ✅ No duplicate embeddings when indexing again (incremental runs embed only new chunks; tests verify the counts).
+- ⚠️ A cold first query takes 0.3–0.6 s while Ollama loads the embedding model (it unloads after `LOCALMIND_EMBEDDING_KEEP_ALIVE`, 1 minute).
+- ⚠️ Storage: 50,000 chunks at 384 dimensions took 515 MB (about 10 KB per chunk: text, keyword index, and each vector stored twice). At 1024 dimensions expect roughly twice the vector share; not measured at scale.
+- ⚠️ Not measured: BGE-M3 indexing at 10,000+ chunks, CPU-only machines, Windows.
+
+### Phase 4 acceptance criteria
+| Criterion | Status |
+|---|---|
+| Detect and install the embedding model through the browser | ✅ API flow verified with the real BGE-M3 download; the page is built and unit-tested but **not clicked through in a browser** |
+| Existing processed documents indexed without re-uploading | ✅ (Phase 3 database, real model) |
+| New documents indexed automatically | ✅ |
+| Embeddings persist after restarts | ✅ |
+| Users can monitor indexing progress | ✅ API; UI pending browser check |
+| Failed indexing can be retried | ✅ |
+| Interrupted indexing recovers | ✅ (tests; resumable per batch) |
+| Semantic search returns relevant chunks | ✅ Recall@5 1.00 (clean set) / 0.94 (with distractors) |
+| Keyword search retrieves technical identifiers | ✅ 10/10 identifier and endpoint queries |
+| Hybrid combines both | ✅ best mode in the evaluation |
+| Results include document and source metadata | ✅ document, page range, section path |
+| Deleted documents never appear | ✅ (join-based; tests in all three modes) |
+| Reprocessed documents do not return obsolete content | ✅ |
+| Embedding model changes handled safely | ✅ tests (new index built in the background, switched when complete); not tried with a second real model |
+| Search works without internet after installation | ✅ automated (only loopback connections allowed); a manual run with the network off is pending |
+| Indexing does not block the application | ✅ measured |
+| Existing chat operational | ✅ all earlier tests and integration tests pass |
+| Automated tests pass | ✅ |
+| Retrieval evaluation completed | ✅ |
+| Performance benchmarks recorded | ⚠️ yes, except BGE-M3 indexing at 10,000+ chunks (stopped: laptop overheating) |
+| Documentation updated | ✅ |
+
+### Phase 4 known limitations and risks
+- No similarity threshold separates unrelated questions from answerable ones, so search always returns its top results. Phase 5 must decide relevance another way before saying "not in the documents".
+- Keyword search has no real Russian morphology (stem-prefix heuristic only). Keyword-only results for Russian words depend on that heuristic.
+- A cold first query takes 0.3–0.6 s (up to about 1.4 s seen on the app server) while Ollama loads the embedding model.
+- BGE-M3 indexes about 17 chunks per second on an M4 Pro. A large library (10,000 chunks) takes about 10 minutes of full load, and CPU-only machines will be much slower (not measured).
+- sqlite-vec is pre-1.0 and has no Windows ARM wheel. If it fails to load, search falls back to keywords (tested).
+- Each vector is stored twice (blob and sqlite-vec); storage grows about 10 KB per chunk.
+- While a new model's index is building, documents uploaded meanwhile are searchable by meaning only after the switch.
+- Not tested: Windows, Linux, a PyInstaller build with the sqlite-vec extension, CPU-only hardware, and the UI in a real browser.

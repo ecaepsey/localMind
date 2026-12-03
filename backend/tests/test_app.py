@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from localmind.core.config import Settings
 from localmind.main import create_app
 from localmind.providers.fake import FakeProvider
+from localmind.providers.fake_embeddings import FakeEmbeddingProvider
 
 
 def test_default_settings_bind_localhost_only() -> None:
@@ -29,7 +30,11 @@ def test_serves_frontend_with_spa_fallback(settings: Settings, tmp_path: Path) -
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("console.log(1)")
     (tmp_path.parent / "secret.txt").write_text("secret")
-    app = create_app(settings.model_copy(update={"static_dir": tmp_path}), FakeProvider())
+    app = create_app(
+        settings.model_copy(update={"static_dir": tmp_path}),
+        FakeProvider(),
+        FakeEmbeddingProvider(),
+    )
     with TestClient(app) as client:
         assert client.get("/").text == "<html>app</html>"
         assert client.get("/assets/app.js").text == "console.log(1)"

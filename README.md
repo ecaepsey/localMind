@@ -2,7 +2,7 @@
 
 LocalMind is a self-hosted AI platform for businesses: a private AI assistant that runs entirely on your own hardware. The philosophy is **Download. Install. Run.**
 
-> **Status:** Phase 3 (technical document management) is implemented. See [docs/progress.md](docs/progress.md).
+> **Status:** Phase 4 (embeddings and hybrid search) is implemented. See [docs/progress.md](docs/progress.md).
 > There is no installer yet. The steps below are for developers.
 
 ## Requirements (development)
@@ -56,14 +56,22 @@ The business profile and assistant (name, responsibilities, response rules, cust
 
 ## Knowledge base
 
-Upload PDF, Markdown (.md) or text (.txt) documents on the **Knowledge base** page at http://127.0.0.1:8080/knowledge. Drag files in or pick several at once. Each file is stored on this computer, its text is extracted and split into chunks in the background, and its status goes from *Waiting* to *Processing* to *Ready*. Failed documents show the reason and can be retried. Everything works offline. Scanned PDFs without a text layer are not supported yet. The assistant does not use documents in its answers yet; that comes in a later phase.
+Upload PDF, Markdown (.md) or text (.txt) documents on the **Knowledge base** page at http://127.0.0.1:8080/knowledge. Drag files in or pick several at once. Each file is stored on this computer, its text is extracted and split into chunks in the background, and its status goes from *Waiting* to *Processing* to *Ready*. Failed documents show the reason and can be retried. Everything works offline. Scanned PDFs without a text layer are not supported yet.
+
+To search by meaning, LocalMind needs a local embedding model (BGE-M3, about 1.2 GB). The Knowledge Base page shows whether it is installed and offers an **Install model** button with download progress; no terminal is needed. Documents are then prepared for search automatically, including documents uploaded earlier. Try it at http://127.0.0.1:8080/knowledge/search. Without the model, search still works on exact words. The assistant does not use documents in its answers yet; that comes in Phase 5.
+
+Developers can also install the model with `ollama pull bge-m3`.
 
 ## Testing
 
 ```bash
 scripts/check.sh                  # all lint, type checks, tests and builds
 
-cd backend && uv run pytest -m integration   # opt-in: needs Ollama running with qwen3:0.6b
+cd backend && uv run pytest -m integration   # opt-in: needs Ollama with qwen3:0.6b (and bge-m3, else skipped)
+
+# Retrieval quality and performance (need Ollama with bge-m3)
+cd backend && uv run python -m evaluation.evaluate_retrieval --distractors 2000
+cd backend && uv run python -m evaluation.benchmark --real 100 1000 10000 --vectors 50000
 ```
 
 ## Documentation

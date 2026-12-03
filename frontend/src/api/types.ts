@@ -111,3 +111,89 @@ export interface ChunkList {
   offset: number
   limit: number
 }
+
+// Knowledge: embeddings, indexing and search (backend/src/localmind/modules/knowledge/schemas.py)
+
+export type ModelState = 'checking' | 'ready' | 'missing' | 'unavailable' | 'unsupported' | 'downloading'
+
+export interface EmbeddingModel {
+  name: string
+  state: ModelState
+  detail: string | null
+  installed: boolean
+  size_bytes: number | null
+  download_size_bytes: number | null
+  download: {
+    status: 'idle' | 'downloading' | 'completed' | 'failed'
+    completed_bytes: number
+    total_bytes: number | null
+    progress: number | null
+    error_code: string | null
+    error_message: string | null
+  }
+}
+
+export type IndexingStatus =
+  | 'not_indexed'
+  | 'waiting_for_model'
+  | 'queued'
+  | 'indexing'
+  | 'indexed'
+  | 'failed'
+  | 'stale'
+
+export interface KnowledgeStatus {
+  model: EmbeddingModel
+  index: { model_name: string; dimension: number; embeddings: number } | null
+  rebuild: { model_name: string; indexed_chunks: number; total_chunks: number } | null
+  documents: Partial<Record<IndexingStatus, number>>
+  vector_search_available: boolean
+}
+
+export interface DocumentIndexing {
+  document_id: string
+  indexing_status: IndexingStatus
+  indexed_chunks: number
+  total_chunks: number
+  progress: number
+  error_code: string | null
+  error_message: string | null
+}
+
+export type SearchMode = 'hybrid' | 'semantic' | 'keyword'
+export type SearchWarning = 'semantic_unavailable' | 'index_incomplete'
+
+export interface SearchRequest {
+  query: string
+  mode?: SearchMode
+  top_k?: number
+  document_ids?: string[]
+}
+
+export interface RetrievedChunk {
+  chunk_id: number
+  document_id: string
+  document_name: string
+  chunk_index: number
+  content: string
+  page_start: number | null
+  page_end: number | null
+  section_title: string | null
+  section_path: string[]
+  semantic_score: number | null
+  semantic_rank: number | null
+  keyword_rank: number | null
+  hybrid_score: number | null
+  index_id: number | null
+}
+
+export interface SearchResponse {
+  query: string
+  requested_mode: SearchMode
+  effective_mode: SearchMode
+  results: RetrievedChunk[]
+  total_results: number
+  duration_ms: number
+  warnings: SearchWarning[]
+  timings_ms: Record<string, number>
+}

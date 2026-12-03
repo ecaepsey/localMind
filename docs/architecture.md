@@ -22,6 +22,9 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | `db/` | SQLite access via stdlib `sqlite3` and the built-in migration runner (ADR 0005). Migrations run at startup. |
 | `modules/assistant/` | `BusinessProfile` and `AssistantConfiguration` models, `ConfigRepository`, and the `/business-profile` and `/assistant` API. No provider or model dependency. |
 | `modules/documents/` | Knowledge base documents (ADR 0006): `upload.py` (streamed multipart), `storage.py` (files), `repository.py` (SQLite), `extraction/` (PDF, Markdown, text), `chunking.py`, `pipeline.py` + `isolation.py` (one file in a child process), `worker.py` (queue dispatcher), `service.py`, `router.py`. No provider dependency. |
+| `modules/knowledge/` | Embeddings and search (ADR 0007): `store.py` (indexes, embeddings, sqlite-vec), `indexer.py` (background indexing), `keyword.py` (FTS5), `retrieval.py` (`RetrievalService`: semantic, keyword, hybrid), `download.py` (model install), `service.py`, `router.py`. No chat or generation dependency. |
+| `providers/embeddings.py`, `providers/ollama_embeddings.py` | Embedding provider interface and its Ollama implementation (`/api/embed`, `/api/tags`, `/api/pull`), separate from the chat provider. |
+| `core/activity.py` | Tracks chat answers in progress so background indexing can yield. |
 | `modules/chat/` | Request schemas, `PromptBuilder` (system message layout, context trimming), `ChatService`, SSE encoding, router. |
 | `modules/system/` | `/health` and `/models`. |
 
@@ -58,6 +61,21 @@ upload (multipart, streamed) → .incoming/{random}.part (SHA-256, size limit)
 - Chunk metadata for citations: `page_start`/`page_end` (PDF), `section_title`/`section_path` (Markdown headings, PDF bookmarks), `chunk_index`, `token_count`, `content_checksum`.
 - Chunking (`chunking.py`): whole blocks are packed up to 400 estimated tokens. Oversized blocks are split at sentences, then lines, then words, then characters. Code is split at lines, with its fences repeated. A 50-token overlap of whole sentences is added, never from code. The 512-token maximum is never exceeded. Parts are always exact slices of the extracted text.
 
+### Knowledge (embeddings and search)
+
+```
+processed document ─notify─▶ indexer: target index for the configured model + digest
+  → chunks whose checksum has no embedding → batches of 8 → Ollama /api/embed
+  → chunk_embeddings (vector blob) + vec_<index> (sqlite-vec)   [per batch, resumable]
+search: query → embed with the active index's model → vec_<index> k-NN ─┐
+        query → FTS5 chunk_search (BM25)  ─────────────────────────────┤→ RRF → top k
+        every candidate is joined back to current chunks of processed documents
+```
+
+- Indexing status (`waiting_for_model`, `queued`, `indexing`, `indexed`, `failed`, `stale`) is computed from the data; only failures are stored.
+- `GET /knowledge/status`, `POST /knowledge/search`, `GET /knowledge/indexing`, `POST /knowledge/reindex`, `POST /documents/{id}/reindex`, `GET /embeddings/model`, `POST /embeddings/model/download`.
+- Retrieved text is untrusted document content. Phase 5 must treat it as data, never as instructions.
+
 ### Error envelope
 
 ```json
@@ -76,7 +94,8 @@ An optional `details` object carries machine-readable context, for example the e
 | `features/documents/` | Knowledge Base page (`/knowledge`: drag-and-drop uploads over XHR with progress, counters, search, paginated table, auto-refresh while processing) and document page (`/knowledge/{id}`: facts, errors, retry/reprocess/delete, text preview, technical details with chunks). |
 | `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
 | `i18n/` | UI translations (Russian default, English), `I18nProvider` and `useI18n`, with the choice stored in `localStorage`. API errors are translated by their stable `code`. English shows the server's message, which can be more specific. |
-| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/settings`, `/knowledge`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
+| `features/knowledge/` | Search-model card (install with progress), search readiness labels, and the `/knowledge/search` page (results with sources, advanced mode and diagnostics). |
+| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/settings`, `/knowledge`, `/knowledge/search`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 
 Model output is rendered as Markdown with raw HTML disabled.
@@ -86,7 +105,8 @@ Model output is rendered as Markdown with raw HTML disabled.
 - The server binds to `127.0.0.1` only.
 - `TrustedHostMiddleware` rejects foreign `Host` headers, which blocks DNS-rebinding access from malicious websites.
 - No CORS headers are sent, so cross-origin pages cannot read responses.
-- Message content and document text are never logged; document logs carry IDs, sizes, counts and error codes only.
+- Message content, document text and search queries are never logged; logs carry IDs, sizes, counts, modes, durations and error codes only.
+- Embeddings are created by the local Ollama and stored only in the local database; there are no external embedding or vector services.
 - Uploaded files are untrusted: never executed, parsed in a time-limited child process, stored under generated names with owner-only permissions, and never sent anywhere.
 - There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase.
 - `SameOriginMiddleware` rejects any `POST`/`PUT`/`PATCH`/`DELETE` to `/api/` whose `Origin` header does not match the `Host` (403 `cross_origin_request`). This matters because a multipart upload or a body-less `POST` needs no CORS preflight. Requests without `Origin` (curl, local scripts) are allowed. The Vite dev proxy rewrites `Origin` to the backend's.

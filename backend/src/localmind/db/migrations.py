@@ -83,4 +83,72 @@ MIGRATIONS: tuple[Migration, ...] = (
         );
         """,
     ),
+    Migration(
+        3,
+        "keyword_search_and_embeddings",
+        """
+        -- Keyword search over chunk text and section headings, kept in sync by triggers
+        -- (FK cascades fire them too, so deleting a document removes its entries).
+        CREATE VIRTUAL TABLE chunk_search USING fts5(
+            content, section, tokenize = 'unicode61 remove_diacritics 2'
+        );
+        CREATE TRIGGER document_chunks_search_insert AFTER INSERT ON document_chunks BEGIN
+            INSERT INTO chunk_search (rowid, content, section)
+            VALUES (
+                new.id,
+                new.content,
+                (SELECT COALESCE(group_concat(value, ' / '), '') FROM json_each(new.section_path))
+            );
+        END;
+        CREATE TRIGGER document_chunks_search_delete AFTER DELETE ON document_chunks BEGIN
+            DELETE FROM chunk_search WHERE rowid = old.id;
+        END;
+        INSERT INTO chunk_search (rowid, content, section)
+        SELECT id, content,
+               (SELECT COALESCE(group_concat(value, ' / '), '') FROM json_each(section_path))
+        FROM document_chunks;
+
+        CREATE INDEX document_chunks_checksum ON document_chunks (content_checksum);
+
+        -- One vector index per embedding model version. Searches use only the active index;
+        -- a model change builds a new one and switches when it is complete (ADR 0007).
+        CREATE TABLE embedding_indexes (
+            id INTEGER PRIMARY KEY,
+            model_name TEXT NOT NULL,
+            model_digest TEXT NOT NULL,
+            dimension INTEGER NOT NULL CHECK (dimension > 0),
+            status TEXT NOT NULL CHECK (status IN ('building', 'active', 'retired')),
+            created_at TEXT NOT NULL,
+            activated_at TEXT
+        );
+        CREATE UNIQUE INDEX embedding_indexes_one_active
+            ON embedding_indexes (status) WHERE status = 'active';
+        CREATE UNIQUE INDEX embedding_indexes_one_building
+            ON embedding_indexes (status) WHERE status = 'building';
+
+        -- One embedding per index and distinct chunk text. A chunk is indexed when its
+        -- content_checksum has a row here, so reprocessed text that did not change keeps its
+        -- embedding. `vector` (float32) is the source of truth; the sqlite-vec table
+        -- vec_<index id>, created at runtime, holds the same vectors under the same id.
+        CREATE TABLE chunk_embeddings (
+            id INTEGER PRIMARY KEY,
+            index_id INTEGER NOT NULL REFERENCES embedding_indexes (id) ON DELETE CASCADE,
+            content_checksum TEXT NOT NULL,
+            vector BLOB NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (index_id, content_checksum)
+        );
+
+        -- Only failures are stored; indexing progress is computed from the tables above.
+        CREATE TABLE indexing_failures (
+            document_id TEXT NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+            index_id INTEGER NOT NULL REFERENCES embedding_indexes (id) ON DELETE CASCADE,
+            error_code TEXT NOT NULL,
+            error_message TEXT NOT NULL,
+            attempts INTEGER NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (document_id, index_id)
+        );
+        """,
+    ),
 )

@@ -3,9 +3,11 @@ import uuid
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from localmind.api.deps import ChatServiceDep
+from localmind.api.deps import ActivityDep, ChatServiceDep
+from localmind.core.activity import ActivityTracker
 from localmind.core.errors import AppError
 from localmind.modules.chat.schemas import ChatStreamRequest
+from localmind.modules.chat.service import ChatService
 from localmind.modules.chat.sse import sse_events
 from localmind.providers.base import ChatMessage
 
@@ -13,9 +15,23 @@ router = APIRouter(tags=["chat"])
 
 
 @router.post("/chat/stream")
-async def chat_stream(request: ChatStreamRequest, service: ChatServiceDep) -> StreamingResponse:
+async def chat_stream(
+    request: ChatStreamRequest, service: ChatServiceDep, activity: ActivityDep
+) -> StreamingResponse:
     model = service.resolve_model(request.model)
     history = [ChatMessage(role=m.role, content=m.content) for m in request.messages]
+    # Background indexing yields while a reply is being generated.
+    activity.begin()
+    try:
+        return await _respond(service, history, model, activity)
+    except BaseException:
+        activity.end()
+        raise
+
+
+async def _respond(
+    service: ChatService, history: list[ChatMessage], model: str, activity: ActivityTracker
+) -> StreamingResponse:
     stream = await service.stream(history, model)
     # Pull the first item before responding so runtime/model errors map to HTTP status codes.
     try:
@@ -28,7 +44,7 @@ async def chat_stream(request: ChatStreamRequest, service: ChatServiceDep) -> St
         await stream.aclose()
         raise
     return StreamingResponse(
-        sse_events(stream, first, stream_id=str(uuid.uuid4()), model=model),
+        activity.track(sse_events(stream, first, stream_id=str(uuid.uuid4()), model=model)),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

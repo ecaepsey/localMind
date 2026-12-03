@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from localmind.core.config import Settings
 from localmind.main import create_app
 from localmind.providers.fake import FakeProvider
+from localmind.providers.fake_embeddings import FakeEmbeddingProvider
 
 
 @pytest.fixture
@@ -20,6 +21,7 @@ def settings(tmp_path_factory: pytest.TempPathFactory) -> Settings:
         # Never pick up a developer's locally built frontend in tests.
         static_dir=tmp_path_factory.mktemp("no-static"),
         data_dir=tmp_path_factory.mktemp("data"),
+        embedding_model="fake-embed",
     )
 
 
@@ -29,6 +31,15 @@ def fake() -> FakeProvider:
 
 
 @pytest.fixture
-def client(settings: Settings, fake: FakeProvider) -> Iterator[TestClient]:
-    with TestClient(create_app(settings, provider=fake)) as test_client:
+def embeddings() -> FakeEmbeddingProvider:
+    return FakeEmbeddingProvider(installed=["fake-embed"])
+
+
+@pytest.fixture
+def client(
+    settings: Settings, fake: FakeProvider, embeddings: FakeEmbeddingProvider
+) -> Iterator[TestClient]:
+    with TestClient(
+        create_app(settings, provider=fake, embedding_provider=embeddings)
+    ) as test_client:
         yield test_client

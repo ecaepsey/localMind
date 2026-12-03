@@ -3,8 +3,11 @@ import {
   ApiError,
   deleteDocument,
   getBusinessProfile,
+  getDocumentIndexing,
   listDocuments,
+  reindexKnowledge,
   retryDocument,
+  searchKnowledge,
   saveAssistantConfig,
   uploadDocument,
 } from './client'
@@ -150,5 +153,37 @@ describe('uploadDocument', () => {
     const promise = uploadDocument(file, () => {}, controller.signal)
     controller.abort()
     await expect(promise).rejects.toMatchObject({ name: 'AbortError' })
+  })
+})
+
+describe('knowledge client', () => {
+  it('asks for indexing of several documents, and skips the request for none', async () => {
+    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ documents: [] })))
+    vi.stubGlobal('fetch', fetchMock)
+    await getDocumentIndexing(['a', 'b'])
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/knowledge/indexing?document_id=a&document_id=b')
+    await expect(getDocumentIndexing([])).resolves.toEqual([])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('searches with a JSON POST', async () => {
+    const fetchMock = stubFetch(Response.json({ results: [] }))
+    await searchKnowledge({ query: 'ошибка 502', mode: 'hybrid', top_k: 5 })
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/knowledge/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'ошибка 502', mode: 'hybrid', top_k: 5 }),
+      signal: undefined,
+    })
+  })
+
+  it('starts reindexing without a response body', async () => {
+    const fetchMock = stubFetch(new Response(null, { status: 202 }))
+    await expect(reindexKnowledge(true)).resolves.toBeUndefined()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/knowledge/reindex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"rebuild":true}',
+    })
   })
 })

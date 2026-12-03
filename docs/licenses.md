@@ -13,6 +13,7 @@ Every dependency must allow commercial redistribution. This table records the li
 | httpx | BSD-3-Clause |
 | SQLite (via Python's stdlib `sqlite3`, bundled with Python) | Public domain |
 | python-multipart | Apache-2.0 |
+| sqlite-vec (SQLite extension, bundled in the wheel) | MIT / Apache-2.0 (verified 0.1.9 on 2026-12-03; pre-1.0; no Windows ARM wheel) |
 | pypdfium2 (Python bindings) | Apache-2.0 / BSD-3-Clause |
 | PDFium (bundled in the pypdfium2 wheel) | BSD-3-Clause / Apache-2.0 |
 | Libraries bundled in the PDFium binary: FreeType, HarfBuzz, ICU, libjpeg-turbo, libpng, libtiff, OpenJPEG, Little CMS, zlib, abseil, AGG, fast_float, highway, simdutf, dragonbox | Permissive (FTL/BSD/MIT/zlib/IJG/Unicode/Apache-2.0); the musl Linux build also bundles libgcc/libstdc++ under the GCC Runtime Library Exception |
@@ -36,4 +37,5 @@ Build-only tools (Vite, TypeScript, ESLint, Vitest, pytest, ruff, mypy) are not 
 |---|---|---|
 | Ollama | MIT | Will be redistributed by the installer (Phase 4). |
 | Qwen3 (0.6B–32B dense) | Apache 2.0 | Default family. Confirm on each model card. Verified from the bundled license in Ollama: `qwen3:0.6b`, `qwen3:1.7b`, `qwen3:4b` (2026-11-30). |
+| BGE-M3 (`bge-m3` in Ollama, embeddings) | MIT | Verified from the license bundled in the Ollama model, 2026-12-03. Downloaded by the administrator from the Knowledge Base page (1.16 GB), not shipped in the installer. |
 | Qwen2.5-3B | Qwen Research License | **Not for commercial use. Do not ship.** |

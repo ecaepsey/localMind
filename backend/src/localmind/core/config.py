@@ -2,7 +2,7 @@ import os
 import sys
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +47,23 @@ class Settings(BaseSettings):
     # Documents processed at the same time, and the time allowed for one document.
     processing_concurrency: int = Field(default=1, ge=1, le=8)
     processing_timeout_seconds: float = Field(default=300.0, gt=0)
+
+    # Embeddings and search (Phase 4). The embedding model runs in the same Ollama instance.
+    embedding_model: str = "bge-m3"
+    embedding_batch_size: int = Field(default=8, ge=1, le=128)
+    embedding_timeout_seconds: float = Field(default=120.0, gt=0)
+    # How long Ollama keeps the embedding model loaded after use (Ollama duration syntax).
+    embedding_keep_alive: str = "1m"
+    search_semantic_candidates: int = Field(default=20, ge=1, le=200)
+    search_keyword_candidates: int = Field(default=20, ge=1, le=200)
+    search_rrf_k: int = Field(default=60, ge=1)
+    # Keyword matches used in hybrid search: every query word ("all"), any word, or only
+    # technical identifiers. See docs/progress.md (Phase 4 evaluation).
+    search_hybrid_keyword_scope: Literal["all", "any", "identifiers"] = "all"
+    # Semantic results below this cosine similarity are dropped; unset keeps all.
+    search_min_similarity: float | None = Field(default=None, ge=-1, le=1)
+    search_max_query_chars: int = Field(default=1000, ge=10, le=10000)
+    search_max_results: int = Field(default=50, ge=1, le=200)
 
     @model_validator(mode="after")
     def _check_chunk_sizes(self) -> Self:

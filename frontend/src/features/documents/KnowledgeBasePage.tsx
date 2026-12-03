@@ -1,7 +1,11 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react'
-import type { DocumentList } from '../../api/types'
+import type { DocumentIndexing, DocumentList } from '../../api/types'
 import { useI18n } from '../../i18n/context'
 import { navigate } from '../../lib/navigation'
+import { indexingLabel, SEARCH_PATH } from '../knowledge/format'
+import { ModelCard } from '../knowledge/ModelCard'
+import { useDocumentIndexing } from '../knowledge/useDocumentIndexing'
+import { useKnowledgeStatus } from '../knowledge/useKnowledgeStatus'
 import { ACCEPT_ATTRIBUTE, formatDate, formatSize, totalPages } from './format'
 import { StatusPill } from './StatusPill'
 import { PAGE_SIZE, useDocumentList } from './useDocumentList'
@@ -14,19 +18,37 @@ const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 export function KnowledgeBasePage() {
   const { t } = useI18n()
   const list = useDocumentList()
+  const knowledge = useKnowledgeStatus()
   const maxBytes = list.data?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES
-  const uploads = useUploads(maxBytes, t, list.refresh)
+  const { refresh: refreshList } = list
+  const { refresh: refreshKnowledge } = knowledge
+  const onUploaded = useCallback(() => {
+    refreshList()
+    refreshKnowledge()
+  }, [refreshList, refreshKnowledge])
+  const uploads = useUploads(maxBytes, t, onUploaded)
+  const ids = (list.data?.items ?? []).filter((d) => d.status === 'processed').map((d) => d.id)
+  const indexing = useDocumentIndexing(ids, list.data)
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-5xl flex-col gap-6 px-4 py-6">
-        <div>
-          <h2 className="text-xl font-semibold">{t('kb.title')}</h2>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t('kb.intro')}</p>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-xl font-semibold">{t('kb.title')}</h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{t('kb.intro')}</p>
+          </div>
+          <button
+            onClick={() => navigate(SEARCH_PATH)}
+            className="rounded-xl border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            {t('kb.searchLink')}
+          </button>
         </div>
+        {knowledge.status && <ModelCard status={knowledge.status} onChange={knowledge.refresh} />}
         <DropZone maxBytes={maxBytes} onFiles={uploads.add} />
         {uploads.items.length > 0 && <UploadList items={uploads.items} onClear={uploads.clearFinished} />}
-        {list.data && <Stats data={list.data} />}
+        {list.data && <Stats data={list.data} searchReady={knowledge.status?.documents.indexed ?? null} />}
         <input
           type="search"
           value={list.query}
@@ -40,6 +62,7 @@ export function KnowledgeBasePage() {
           error={list.error ? list.error.code : null}
           errorMessage={list.error?.message ?? ''}
           search={list.search}
+          indexing={indexing}
           page={list.page}
           onPage={list.setPage}
           onRetry={list.refresh}
@@ -180,17 +203,17 @@ function UploadList({ items, onClear }: { items: UploadItem[]; onClear: () => vo
   )
 }
 
-function Stats({ data }: { data: DocumentList }) {
+function Stats({ data, searchReady }: { data: DocumentList; searchReady: number | null }) {
   const { t } = useI18n()
   const { stats } = data
   const tiles: [string, number, string][] = [
     [t('kb.stats.total'), stats.total, ''],
-    [t('kb.stats.processed'), stats.processed, 'text-emerald-700 dark:text-emerald-400'],
+    [t('kb.stats.searchReady'), searchReady ?? 0, 'text-emerald-700 dark:text-emerald-400'],
     [t('kb.stats.inProgress'), stats.uploaded + stats.processing, 'text-sky-700 dark:text-sky-400'],
     [t('kb.stats.failed'), stats.failed, stats.failed ? 'text-red-700 dark:text-red-400' : ''],
   ]
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
       {tiles.map(([label, value, color]) => (
         <div key={label} className="rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
           <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
@@ -203,6 +226,7 @@ function Stats({ data }: { data: DocumentList }) {
 
 interface TableProps {
   data: DocumentList | null
+  indexing: Record<string, DocumentIndexing>
   error: string | null
   errorMessage: string
   search: string
@@ -211,7 +235,7 @@ interface TableProps {
   onRetry: () => void
 }
 
-function DocumentTable({ data, error, errorMessage, search, page, onPage, onRetry }: TableProps) {
+function DocumentTable({ data, indexing, error, errorMessage, search, page, onPage, onRetry }: TableProps) {
   const { t, locale, errorText } = useI18n()
   if (error && !data) {
     return (
@@ -244,6 +268,7 @@ function DocumentTable({ data, error, errorMessage, search, page, onPage, onRetr
               <th className="px-4 py-2.5 text-right font-medium">{t('kb.col.size')}</th>
               <th className="px-4 py-2.5 text-right font-medium">{t('kb.col.parts')}</th>
               <th className="hidden px-4 py-2.5 font-medium md:table-cell">{t('kb.col.uploaded')}</th>
+              <th className="hidden px-4 py-2.5 font-medium sm:table-cell">{t('kb.col.search')}</th>
               <th className="px-4 py-2.5 font-medium">{t('kb.col.status')}</th>
             </tr>
           </thead>
@@ -268,6 +293,15 @@ function DocumentTable({ data, error, errorMessage, search, page, onPage, onRetr
                 <td className="px-4 py-2.5 text-right tabular-nums">{doc.status === 'processed' ? doc.chunk_count : '—'}</td>
                 <td className="hidden px-4 py-2.5 whitespace-nowrap text-slate-500 md:table-cell">
                   {formatDate(doc.created_at, locale)}
+                </td>
+                <td className="hidden px-4 py-2.5 whitespace-nowrap text-xs sm:table-cell">
+                  {doc.status === 'processed' && indexing[doc.id] ? (
+                    <span className={indexing[doc.id].indexing_status === 'failed' ? 'text-red-700 dark:text-red-400' : ''}>
+                      {indexingLabel(indexing[doc.id], t)}
+                    </span>
+                  ) : (
+                    <span className="text-slate-400">—</span>
+                  )}
                 </td>
                 <td className="px-4 py-2.5">
                   <StatusPill status={doc.status} />

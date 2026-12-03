@@ -15,6 +15,7 @@ from localmind.modules.documents.formats import DocumentFormat
 from localmind.modules.documents.pipeline import ProcessedFile, ProcessingFailure, process_file
 from localmind.modules.documents.upload import sanitize_filename
 from localmind.providers.fake import FakeProvider
+from localmind.providers.fake_embeddings import FakeEmbeddingProvider
 from tests.pdf_builder import Bookmark, build_pdf
 
 API = "/api/v1/documents"
@@ -127,7 +128,9 @@ def test_uppercase_extension_is_accepted(client: TestClient) -> None:
 @pytest.fixture
 def small_client(settings: Settings) -> Iterator[TestClient]:
     small = settings.model_copy(update={"max_upload_mb": 1})
-    with TestClient(create_app(small, provider=FakeProvider())) as test_client:
+    with TestClient(
+        create_app(small, provider=FakeProvider(), embedding_provider=FakeEmbeddingProvider())
+    ) as test_client:
         yield test_client
 
 
@@ -310,11 +313,15 @@ def test_cross_origin_upload_rejected(client: TestClient) -> None:
 
 
 def test_documents_and_chunks_survive_restart(settings: Settings) -> None:
-    with TestClient(create_app(settings, provider=FakeProvider())) as first:
+    with TestClient(
+        create_app(settings, provider=FakeProvider(), embedding_provider=FakeEmbeddingProvider())
+    ) as first:
         created = upload(first, "guide.md", MARKDOWN).json()
         wait_done(first, created["id"])
         chunks = first.get(f"{API}/{created['id']}/chunks").json()
-    with TestClient(create_app(settings, provider=FakeProvider())) as second:
+    with TestClient(
+        create_app(settings, provider=FakeProvider(), embedding_provider=FakeEmbeddingProvider())
+    ) as second:
         document = second.get(f"{API}/{created['id']}").json()
         assert (document["status"], document["filename"]) == ("processed", "guide.md")
         assert second.get(f"{API}/{created['id']}/chunks").json() == chunks

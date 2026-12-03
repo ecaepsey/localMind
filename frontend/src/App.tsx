@@ -3,6 +3,8 @@ import { StatusBadge } from './components/StatusBadge'
 import { ChatView } from './features/chat/ChatView'
 import { DocumentPage } from './features/documents/DocumentPage'
 import { KNOWLEDGE_PATH, KnowledgeBasePage } from './features/documents/KnowledgeBasePage'
+import { SEARCH_PATH } from './features/knowledge/format'
+import { SearchPage } from './features/knowledge/SearchPage'
 import { useChat } from './features/chat/useChat'
 import { SettingsPage } from './features/settings/SettingsPage'
 import { useI18n } from './i18n/context'
@@ -17,7 +19,9 @@ export default function App() {
   const path = usePathname()
   const onSettings = path === SETTINGS_PATH
   const onKnowledge = path === KNOWLEDGE_PATH || path.startsWith(`${KNOWLEDGE_PATH}/`)
-  const documentId = path.startsWith(`${KNOWLEDGE_PATH}/`) ? path.slice(KNOWLEDGE_PATH.length + 1) : null
+  const onSearch = path === SEARCH_PATH
+  const documentId =
+    !onSearch && path.startsWith(`${KNOWLEDGE_PATH}/`) ? path.slice(KNOWLEDGE_PATH.length + 1) : null
   const onChat = !onSettings && !onKnowledge
   const settingsDirty = useRef(false)
   const onDirtyChange = useCallback((dirty: boolean) => {
@@ -69,6 +73,8 @@ export default function App() {
       </header>
       {onSettings ? (
         <SettingsPage onDirtyChange={onDirtyChange} />
+      ) : onSearch ? (
+        <SearchPage />
       ) : documentId ? (
         <DocumentPage key={documentId} id={documentId} />
       ) : onKnowledge ? (

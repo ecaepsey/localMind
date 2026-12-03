@@ -9,8 +9,13 @@ import type {
   DocumentDetail,
   DocumentInfo,
   DocumentList,
+  DocumentIndexing,
   DocumentStatus,
+  EmbeddingModel,
   HealthResponse,
+  KnowledgeStatus,
+  SearchRequest,
+  SearchResponse,
 } from './types'
 
 const API_BASE = '/api/v1'
@@ -139,6 +144,44 @@ export function reprocessDocument(id: string): Promise<DocumentInfo> {
 
 export function deleteDocument(id: string): Promise<void> {
   return requestNoContent(`/documents/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function getKnowledgeStatus(signal?: AbortSignal): Promise<KnowledgeStatus> {
+  return requestJson<KnowledgeStatus>('/knowledge/status', { signal })
+}
+
+export async function getDocumentIndexing(ids: string[], signal?: AbortSignal): Promise<DocumentIndexing[]> {
+  if (ids.length === 0) return []
+  const params = new URLSearchParams(ids.map((id) => ['document_id', id]))
+  const body = await requestJson<{ documents: DocumentIndexing[] }>(`/knowledge/indexing?${params.toString()}`, {
+    signal,
+  })
+  return body.documents
+}
+
+export function searchKnowledge(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
+  return requestJson<SearchResponse>('/knowledge/search', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  })
+}
+
+export function downloadEmbeddingModel(): Promise<EmbeddingModel> {
+  return requestJson<EmbeddingModel>('/embeddings/model/download', { method: 'POST' })
+}
+
+export function reindexDocument(id: string): Promise<void> {
+  return requestNoContent(`/documents/${encodeURIComponent(id)}/reindex`, { method: 'POST' })
+}
+
+export function reindexKnowledge(rebuild: boolean): Promise<void> {
+  return requestNoContent('/knowledge/reindex', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rebuild }),
+  })
 }
 
 /**

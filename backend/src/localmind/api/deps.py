@@ -2,12 +2,14 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from localmind.core.activity import ActivityTracker
 from localmind.core.config import Settings
 from localmind.db import Database
 from localmind.modules.assistant.repository import ConfigRepository
 from localmind.modules.chat.prompt import PromptBuilder
 from localmind.modules.chat.service import ChatService
 from localmind.modules.documents.service import DocumentService
+from localmind.modules.knowledge.service import KnowledgeService
 from localmind.providers.base import AIProvider
 
 
@@ -53,3 +55,19 @@ def get_document_service(request: Request) -> DocumentService:
 
 
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+
+
+def get_activity(request: Request) -> ActivityTracker:
+    activity: ActivityTracker = request.app.state.activity
+    return activity
+
+
+ActivityDep = Annotated[ActivityTracker, Depends(get_activity)]
+
+
+def get_knowledge_service(request: Request) -> KnowledgeService:
+    service: KnowledgeService = request.app.state.knowledge
+    return service
+
+
+KnowledgeServiceDep = Annotated[KnowledgeService, Depends(get_knowledge_service)]

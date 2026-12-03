@@ -7,6 +7,7 @@ from localmind.core.config import Settings
 from localmind.main import create_app
 from localmind.modules.assistant.models import DEFAULT_RESPONSE_RULES, DEFAULT_RESPONSIBILITIES
 from localmind.providers.fake import FakeProvider
+from localmind.providers.fake_embeddings import FakeEmbeddingProvider
 
 PROFILE = {
     "company_name": "Acme Dental",
@@ -119,10 +120,14 @@ def test_json_sent_as_text_plain_is_rejected(client: TestClient) -> None:
 
 
 def test_configuration_survives_app_restart(settings: Settings) -> None:
-    with TestClient(create_app(settings, provider=FakeProvider())) as first:
+    with TestClient(
+        create_app(settings, provider=FakeProvider(), embedding_provider=FakeEmbeddingProvider())
+    ) as first:
         first.put("/api/v1/business-profile", json=PROFILE)
         first.put("/api/v1/assistant", json=ASSISTANT)
-    with TestClient(create_app(settings, provider=FakeProvider())) as second:
+    with TestClient(
+        create_app(settings, provider=FakeProvider(), embedding_provider=FakeEmbeddingProvider())
+    ) as second:
         assert second.get("/api/v1/business-profile").json() == PROFILE
         assert second.get("/api/v1/assistant").json() == ASSISTANT
 

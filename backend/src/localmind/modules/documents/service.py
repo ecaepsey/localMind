@@ -6,7 +6,7 @@ chat streaming) is never held up.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 
 from localmind.core.errors import AppError
@@ -33,11 +33,14 @@ class DocumentService:
         processor: DocumentProcessor,
         *,
         max_upload_bytes: int,
+        on_removed: Callable[[], None] | None = None,
     ) -> None:
         self.repository = repository
         self.storage = storage
         self.processor = processor
         self.max_upload_bytes = max_upload_bytes
+        # Called after chunks were removed (delete, reprocess), e.g. to prune search indexes.
+        self.on_removed = on_removed
 
     async def upload(
         self, content_type: str, content_length: int | None, body: AsyncIterator[bytes]
@@ -128,6 +131,7 @@ class DocumentService:
             # A running job for the old generation is stopped; its result would be discarded.
             await self.processor.cancel(document_id)
             self.processor.notify()
+            self._removed()
         return document
 
     async def delete(self, document_id: str) -> None:
@@ -139,6 +143,11 @@ class DocumentService:
         # If the files cannot be removed now, the startup sweep removes them.
         await asyncio.to_thread(self.storage.delete, document_id)
         logger.info("Document %s deleted", document_id)
+        self._removed()
+
+    def _removed(self) -> None:
+        if self.on_removed is not None:
+            self.on_removed()
 
 
 def _check_content(received: ReceivedFile) -> None:

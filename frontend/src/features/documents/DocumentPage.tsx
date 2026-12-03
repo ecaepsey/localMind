@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { ApiError, deleteDocument, getDocument, getDocumentChunks, reprocessDocument, retryDocument } from '../../api/client'
-import type { DocumentChunk, DocumentDetail } from '../../api/types'
+import {
+  ApiError,
+  deleteDocument,
+  getDocument,
+  getDocumentChunks,
+  reindexDocument,
+  reprocessDocument,
+  retryDocument,
+} from '../../api/client'
+import type { DocumentChunk, DocumentDetail, DocumentIndexing } from '../../api/types'
 import { useI18n } from '../../i18n/context'
 import { navigate } from '../../lib/navigation'
+import { indexingLabel } from '../knowledge/format'
+import { useDocumentIndexing } from '../knowledge/useDocumentIndexing'
 import { formatDate, formatSize, isPending } from './format'
 import { KNOWLEDGE_PATH } from './KnowledgeBasePage'
 import { StatusPill } from './StatusPill'
@@ -33,6 +43,8 @@ export function DocumentPage({ id }: { id: string }) {
     return () => controller.abort()
   }, [id, version])
 
+  const indexingMap = useDocumentIndexing(doc?.status === 'processed' ? [id] : [], version)
+  const indexingItem = indexingMap[id] as DocumentIndexing | undefined
   const pending = doc ? isPending(doc.status) : false
   useEffect(() => {
     if (!pending) return
@@ -97,7 +109,20 @@ export function DocumentPage({ id }: { id: string }) {
         <Fact label={t('doc.processed')}>{doc.processed_at ? formatDate(doc.processed_at, locale) : '—'}</Fact>
         {doc.page_count !== null && <Fact label={t('doc.pages')}>{doc.page_count}</Fact>}
         <Fact label={t('doc.parts')}>{doc.status === 'processed' ? doc.chunk_count : '—'}</Fact>
+        {indexingItem && <Fact label={t('doc.search')}>{indexingLabel(indexingItem, t)}</Fact>}
       </dl>
+      {indexingItem?.indexing_status === 'failed' && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200">
+          <span className="flex-1">{errorText(indexingItem.error_code ?? 'embedding_failed', indexingItem.error_message ?? '')}</span>
+          <button
+            disabled={busy}
+            onClick={() => void run(() => reindexDocument(doc.id))}
+            className="font-medium underline underline-offset-2"
+          >
+            {t('doc.reindex')}
+          </button>
+        </div>
+      )}
 
       {pending && <p className="text-sm text-sky-700 dark:text-sky-300">{t('doc.waiting')}</p>}
       {doc.status === 'failed' && doc.error_code && (
