@@ -37,6 +37,8 @@ export interface ChatTurnRequest {
   client_message_id: string
   message: string
   model?: string
+  // Only for a new conversation; omitted means the default assistant.
+  assistant_id?: number
 }
 
 export type KnowledgeMode = 'general' | 'assisted' | 'knowledge_only'
@@ -79,6 +81,7 @@ export type ChatStreamEvent =
       message_id: string
       model: string
       knowledge_mode: KnowledgeMode
+      assistant_id?: number | null
     }
   | {
       type: 'retrieval'
@@ -110,6 +113,8 @@ export interface Conversation {
   title: string
   created_at: string
   updated_at: string
+  // null: the default assistant.
+  assistant_id: number | null
 }
 
 export interface StoredMessage {
@@ -160,6 +165,9 @@ export interface DocumentInfo {
   created_at: string
   updated_at: string
   processed_at: string | null
+  // Disabled documents are kept but never used in answers or search.
+  enabled: boolean
+  collection_ids: string[]
 }
 
 export interface DocumentDetail extends DocumentInfo {
@@ -172,6 +180,8 @@ export interface DocumentStats {
   processing: number
   processed: number
   failed: number
+  disabled: number
+  total_bytes: number
 }
 
 export interface DocumentList {
@@ -258,6 +268,7 @@ export interface SearchRequest {
   mode?: SearchMode
   top_k?: number
   document_ids?: string[]
+  collection_ids?: string[]
 }
 
 export interface RetrievedChunk {
@@ -286,4 +297,229 @@ export interface SearchResponse {
   duration_ms: number
   warnings: SearchWarning[]
   timings_ms: Record<string, number>
+}
+
+// Phase 6 administration (backend modules collections, assistant, documents, jobs, admin, backup)
+
+export interface Collection {
+  id: string
+  name: string
+  description: string
+  document_count: number
+  // Processed and enabled documents.
+  ready_count: number
+  // Assistants limited to this collection.
+  assistant_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface CollectionInput {
+  name: string
+  description: string
+}
+
+// PATCH /documents/{id}: omitted fields stay unchanged.
+export interface DocumentUpdate {
+  filename?: string
+  enabled?: boolean
+  collection_ids?: string[]
+}
+
+export interface DocumentFilter {
+  q?: string
+  status?: DocumentStatus
+  enabled?: boolean
+  // A collection id, or "none" for documents in no collection.
+  collection?: string
+}
+
+export type BulkAction =
+  | 'retry'
+  | 'reprocess'
+  | 'cancel'
+  | 'delete'
+  | 'enable'
+  | 'disable'
+  | 'add_to_collection'
+  | 'remove_from_collection'
+
+export interface BulkRequest {
+  action: BulkAction
+  document_ids?: string[]
+  filter?: DocumentFilter
+  collection_id?: string
+}
+
+export interface BulkResult {
+  succeeded: number
+  failed: { document_id: string; code: string; message: string }[]
+}
+
+export interface Assistant extends AssistantConfig {
+  id: number
+  knowledge: KnowledgeSettings
+  // null: every enabled document; a list: only these collections.
+  collection_ids: string[] | null
+  is_default: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface AssistantInput extends AssistantConfig {
+  knowledge: KnowledgeSettings
+  collection_ids: string[] | null
+}
+
+export type JobStage = 'extraction' | 'indexing'
+export type JobStatus = 'queued' | 'running' | 'failed' | 'cancelled' | 'waiting_for_model'
+
+export interface Job {
+  document_id: string
+  filename: string
+  stage: JobStage
+  status: JobStatus
+  progress: number | null
+  error_code: string | null
+  error_message: string | null
+  updated_at: string | null
+}
+
+export type JobCounts = Record<JobStatus, number>
+
+export interface JobsOverview {
+  paused: boolean
+  extraction: JobCounts
+  indexing: JobCounts
+  indexed_documents: number
+  processed_documents: number
+  jobs: Job[]
+}
+
+export type Health = 'good' | 'attention' | 'problem'
+
+export interface HealthIssue {
+  code: string
+  severity: 'problem' | 'attention' | 'info'
+  count: number | null
+}
+
+export interface InstalledModel {
+  id: string
+  size_bytes: number | null
+  family: string | null
+  parameter_size: string | null
+  quantization: string | null
+}
+
+export interface RuntimeInfo {
+  available: boolean
+  version: string | null
+  detail: string | null
+  chat_model: string
+  chat_model_status: 'ok' | 'not_installed' | 'unknown'
+  installed_models: InstalledModel[]
+}
+
+export interface AdminOverview {
+  health: Health
+  issues: HealthIssue[]
+  documents: DocumentStats
+  collections: number
+  assistants: number
+  jobs: Omit<JobsOverview, 'jobs'>
+  knowledge: KnowledgeStatus
+  runtime: RuntimeInfo
+  storage_bytes: number
+  disk_free_bytes: number | null
+}
+
+export interface Diagnostics {
+  version: string
+  python_version: string
+  data_dir: string
+  documents_dir: string
+  health: Health
+  issues: HealthIssue[]
+  runtime: RuntimeInfo
+  knowledge: KnowledgeStatus
+  resources: {
+    cpu_percent: number | null
+    cpu_count: number | null
+    memory_total_bytes: number | null
+    memory_available_bytes: number | null
+    disk_total_bytes: number | null
+    disk_free_bytes: number | null
+    platform: string
+  }
+  database: {
+    schema_version: number
+    database_bytes: number
+    // Free space inside the database file that compacting returns to the disk.
+    reclaimable_bytes: number
+    vector_search_available: boolean
+    active_index_embeddings: number | null
+    vector_rows: number | null
+    keyword_missing: number
+    keyword_extra: number
+    documents_without_file: string[]
+    leftover_folders: number
+    // PRAGMA quick_check result; null until a check is run. ["ok"] when healthy.
+    integrity: string[] | null
+    consistent: boolean
+  }
+  documents_bytes: number
+  backups_bytes: number
+}
+
+export type RepairAction =
+  | 'rebuild_keyword_index'
+  | 'rebuild_vector_index'
+  | 'remove_leftover_files'
+  | 'compact_database'
+
+export interface BackupInfo {
+  name: string
+  size_bytes: number
+  created_at: string | null
+  app_version: string | null
+  schema_version: number | null
+  includes_conversations: boolean | null
+  documents: number | null
+  // Set when the file cannot be restored.
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface BackupOperation {
+  kind: 'backup' | 'restore' | null
+  state: 'idle' | 'running' | 'succeeded' | 'failed'
+  stage: string | null
+  progress: number | null
+  backup_name: string | null
+  error_code: string | null
+  error_message: string | null
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface BackupList {
+  items: BackupInfo[]
+  operation: BackupOperation
+  estimated_backup_bytes: number
+  disk_free_bytes: number | null
+  max_upload_bytes: number
+}
+
+export interface BackupVerification {
+  name: string
+  valid: true
+  app_version: string
+  schema_version: number
+  created_at: string
+  includes_conversations: boolean
+  documents: number
+  files: number
+  total_bytes: number
+  missing_files: number
 }

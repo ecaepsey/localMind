@@ -27,6 +27,9 @@ class Document:
     # Increases whenever the document is reset; a job may only save results for its generation.
     generation: int = 0
     processed_at: datetime | None = None
+    # Disabled documents stay stored and indexed but are never retrieved (Phase 6).
+    enabled: bool = True
+    collection_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,3 +54,6 @@ class DocumentStats:
     processing: int = 0
     processed: int = 0
     failed: int = 0
+    disabled: int = 0
+    # Size of the stored originals.
+    total_bytes: int = 0

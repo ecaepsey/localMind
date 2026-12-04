@@ -123,3 +123,62 @@ async def test_real_index_and_hybrid_search(tmp_path: Path) -> None:
         assert "E-502" in result.results[0].content
     finally:
         await provider.aclose()
+
+
+CHAT_MODEL = os.environ.get("LOCALMIND_TEST_MODEL", "qwen3:0.6b")
+
+
+@pytest.mark.usefixtures("loopback_only")
+async def test_real_rag_answer_offline(tmp_path: Path) -> None:
+    """The whole pipeline (retrieval, generation, citations) with only local connections."""
+    from localmind.core.config import Settings
+    from localmind.modules.assistant.models import BusinessProfile, KnowledgeSettings
+    from localmind.modules.assistant.repository import ConfigRepository
+    from localmind.modules.chat.prompt import PromptBuilder
+    from localmind.modules.chat.service import ChatService
+    from localmind.modules.rag.service import RAGService
+    from localmind.providers.ollama import OllamaProvider
+
+    embeddings = OllamaEmbeddingProvider(BASE_URL)
+    chat = OllamaProvider(BASE_URL)
+    try:
+        await require_model(embeddings)
+        db = Database(tmp_path / "localmind.db")
+        db.initialize()
+        add_document(
+            DocumentRepository(db),
+            ["Error E-502 on the terminal means the host connection failed. Restart the router."],
+            name="manual.md",
+        )
+        indexer = KnowledgeIndexer(IndexStore(db), embeddings, MODEL)
+        await indexer.start()
+        try:
+            await asyncio.wait_for(indexer.wait_idle(), 120)
+        finally:
+            await indexer.stop()
+        config = ConfigRepository(db)
+        config.save_business_profile(BusinessProfile(preferred_language="English"))
+        config.save_knowledge_settings(KnowledgeSettings())
+        settings = Settings(_env_file=None, default_model=CHAT_MODEL, max_response_tokens=200)
+        rag = RAGService(
+            db,
+            ChatService(chat, settings),
+            PromptBuilder.from_settings(settings),
+            RetrievalService(db, IndexStore(db), embeddings),
+            context_window=settings.context_window,
+            max_response_tokens=settings.max_response_tokens,
+        )
+        turn = await rag.prepare(
+            conversation_id=None,
+            client_message_id="i1",
+            message="What does error E-502 mean?",
+            model=None,
+        )
+        events = [e async for e in rag.stream(turn)]
+        done = next(e.data for e in events if e.name == "done")
+        assert any(e.name == "sources" for e in events)
+        assert done["content"].strip()
+        assert done["citations"][0]["document_name"] == "manual.md"
+    finally:
+        await embeddings.aclose()
+        await chat.aclose()

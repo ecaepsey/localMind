@@ -14,6 +14,7 @@ Every dependency must allow commercial redistribution. This table records the li
 | SQLite (via Python's stdlib `sqlite3`, bundled with Python) | Public domain |
 | python-multipart | Apache-2.0 |
 | sqlite-vec (SQLite extension, bundled in the wheel) | MIT / Apache-2.0 (verified 0.1.9 on 2026-12-03; pre-1.0; no Windows ARM wheel) |
+| psutil (CPU, memory and disk figures on the System health page) | BSD-3-Clause (verified 7.2.2 on 2026-12-04; wheels for Windows, macOS and Linux) |
 | pypdfium2 (Python bindings) | Apache-2.0 / BSD-3-Clause |
 | PDFium (bundled in the pypdfium2 wheel) | BSD-3-Clause / Apache-2.0 |
 | Libraries bundled in the PDFium binary: FreeType, HarfBuzz, ICU, libjpeg-turbo, libpng, libtiff, OpenJPEG, Little CMS, zlib, abseil, AGG, fast_float, highway, simdutf, dragonbox | Permissive (FTL/BSD/MIT/zlib/IJG/Unicode/Apache-2.0); the musl Linux build also bundles libgcc/libstdc++ under the GCC Runtime Library Exception |
@@ -29,7 +30,7 @@ PDFium's bundled notices are in the wheel's `pypdfium2-*.dist-info/licenses/` fo
 | highlight.js | BSD-3-Clause |
 | tailwindcss, @tailwindcss/typography | MIT |
 
-Build-only tools (Vite, TypeScript, ESLint, Vitest, pytest, ruff, mypy) are not distributed.
+Build-only tools (Vite, TypeScript, ESLint, Vitest, pytest, ruff, mypy, types-psutil (Apache-2.0, type stubs from typeshed), Playwright for manual browser checks outside the repository) are not distributed.
 
 ## AI runtime and models
 

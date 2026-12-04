@@ -16,9 +16,9 @@ from typing import Literal
 
 from localmind.core.errors import AppError
 from localmind.db import Database, DatabaseError
-from localmind.modules.knowledge.keyword import KeywordScope, keyword_candidates
+from localmind.modules.knowledge.keyword import KeywordScope, document_scope, keyword_candidates
 from localmind.modules.knowledge.models import EmbeddingIndex
-from localmind.modules.knowledge.store import IndexStore
+from localmind.modules.knowledge.store import IndexStore, encode_vector
 from localmind.providers.base import ProviderError
 from localmind.providers.embeddings import EmbeddingProvider
 
@@ -122,11 +122,14 @@ class RetrievalService:
         document_ids: Sequence[str] | None = None,
         *,
         keyword_query: str | None = None,
+        collection_ids: Sequence[str] | None = None,
     ) -> RetrievalResult:
         """Raises `AppError` for invalid input, and `semantic_search_unavailable` (503) when
         `mode` is semantic and semantic search cannot run. Hybrid falls back to keyword search
         and says so in `effective_mode` and `warnings`. `keyword_query`, if given, is used for
-        keyword matching instead of `query` (e.g. a follow-up enriched for semantic search)."""
+        keyword matching instead of `query` (e.g. a follow-up enriched for semantic search).
+        Only enabled documents are searched; `document_ids` and `collection_ids` narrow the
+        search further (None: no restriction; empty: nothing)."""
         started = time.monotonic()
         text = query.strip()
         if not text:
@@ -153,7 +156,7 @@ class RetrievalService:
 
         if mode in ("semantic", "hybrid"):
             try:
-                index, semantic = await self._semantic(text, document_ids, timings)
+                index, semantic = await self._semantic(text, document_ids, collection_ids, timings)
             except SemanticUnavailableError:
                 if mode == "semantic":
                     raise AppError(
@@ -168,7 +171,9 @@ class RetrievalService:
         if mode in ("keyword", "hybrid"):
             scope = self.config.hybrid_keyword_scope if effective == "hybrid" else "any"
             keyword_text = (keyword_query or text).strip() or text
-            keyword = await self._keyword(keyword_text, document_ids, timings, scope)
+            keyword = await self._keyword(
+                keyword_text, document_ids, collection_ids, timings, scope
+            )
 
         fusion_started = time.monotonic()
         ranked = _fuse(
@@ -204,7 +209,11 @@ class RetrievalService:
         )
 
     async def _semantic(
-        self, text: str, document_ids: Sequence[str] | None, timings: dict[str, float]
+        self,
+        text: str,
+        document_ids: Sequence[str] | None,
+        collection_ids: Sequence[str] | None,
+        timings: dict[str, float],
     ) -> tuple[EmbeddingIndex, list[_Candidate]]:
         if not self.db.vector_search_available:
             raise SemanticUnavailableError
@@ -221,7 +230,9 @@ class RetrievalService:
         timings["embedding_ms"] = _ms(embed_started)
         search_started = time.monotonic()
         try:
-            rows = await asyncio.to_thread(self._nearest_chunks, index, vector, document_ids)
+            rows = await asyncio.to_thread(
+                self._nearest_chunks, index, vector, document_ids, collection_ids
+            )
         except (DatabaseError, ValueError) as exc:
             logger.warning("Vector search failed: %s", type(exc).__name__)
             raise SemanticUnavailableError from None
@@ -240,38 +251,73 @@ class RetrievalService:
         index: EmbeddingIndex,
         vector: Sequence[float],
         document_ids: Sequence[str] | None,
+        collection_ids: Sequence[str] | None,
     ) -> list[tuple[int, float]]:
-        """(chunk id, similarity) nearest first. Fetches extra neighbours because some may
-        belong to deleted chunks (not yet pruned) or to documents outside the filter."""
-        if document_ids is not None and not document_ids:
+        """(chunk id, similarity) nearest first, among chunks in scope.
+
+        Unrestricted searches ask the vector table for extra neighbours (some may belong to
+        deleted chunks not yet pruned, or to disabled documents) and filter them. A search
+        limited to documents or collections, or one where filtering left too few, compares
+        the query with every embedding in scope instead, so a small collection is never
+        crowded out by nearer chunks outside it.
+        """
+        filter_sql, params = document_scope(document_ids, collection_ids)
+        if filter_sql == "AND 0":
             return []
-        k = self.config.semantic_candidates * (3 if document_ids is None else 10)
-        neighbours = self.store.nearest(index, vector, k=min(k, 4096))
-        if not neighbours:
-            return []
-        distance = dict(neighbours)
-        placeholders = ", ".join("?" * len(neighbours))
-        filter_sql, params = "", list(document_ids or [])
-        if document_ids is not None:
-            filter_sql = f"AND c.document_id IN ({', '.join('?' * len(document_ids))})"
-        with self.db.transaction() as conn:
+        wanted = self.config.semantic_candidates
+        if document_ids is None and collection_ids is None:
+            k = min(wanted * 3, 4096)
+            neighbours = self.store.nearest(index, vector, k=k)
+            if not neighbours:
+                return []
+            distance = dict(neighbours)
+            placeholders = ", ".join("?" * len(neighbours))
+            with self.db.transaction() as conn:
+                rows = conn.execute(
+                    "SELECT e.id, c.id FROM chunk_embeddings e "
+                    "JOIN document_chunks c ON c.content_checksum = e.content_checksum "
+                    "JOIN documents d ON d.id = c.document_id AND d.status = 'processed' "
+                    f"WHERE e.id IN ({placeholders}) {filter_sql}",
+                    [*distance, *params],
+                ).fetchall()
+            pairs = sorted(
+                ((int(chunk_id), distance[int(embedding_id)]) for embedding_id, chunk_id in rows),
+                key=lambda pair: (pair[1], pair[0]),
+            )
+            if len(pairs) >= wanted or len(neighbours) < k:
+                return [(chunk_id, 1.0 - d) for chunk_id, d in pairs]
+        return [
+            (chunk_id, 1.0 - d)
+            for chunk_id, d in self._exact_nearest(index, vector, filter_sql, params, wanted * 3)
+        ]
+
+    def _exact_nearest(
+        self,
+        index: EmbeddingIndex,
+        vector: Sequence[float],
+        filter_sql: str,
+        params: list[str],
+        limit: int,
+    ) -> list[tuple[int, float]]:
+        """(chunk id, cosine distance) by comparing with every in-scope embedding."""
+        blob = encode_vector(vector, index.dimension)
+        with self.db.transaction(vector=True) as conn:
             rows = conn.execute(
-                "SELECT e.id, c.id FROM chunk_embeddings e "
-                "JOIN document_chunks c ON c.content_checksum = e.content_checksum "
+                "SELECT c.id, vec_distance_cosine(e.vector, ?) AS distance "
+                "FROM document_chunks c "
                 "JOIN documents d ON d.id = c.document_id AND d.status = 'processed' "
-                f"WHERE e.id IN ({placeholders}) {filter_sql}",
-                [*distance, *params],
+                "JOIN chunk_embeddings e "
+                "  ON e.index_id = ? AND e.content_checksum = c.content_checksum "
+                f"WHERE 1 {filter_sql} ORDER BY distance, c.id LIMIT ?",
+                [blob, index.id, *params, limit],
             ).fetchall()
-        pairs = sorted(
-            ((int(chunk_id), distance[int(embedding_id)]) for embedding_id, chunk_id in rows),
-            key=lambda pair: (pair[1], pair[0]),
-        )
-        return [(chunk_id, 1.0 - d) for chunk_id, d in pairs]
+        return [(int(row[0]), float(row[1])) for row in rows]
 
     async def _keyword(
         self,
         text: str,
         document_ids: Sequence[str] | None,
+        collection_ids: Sequence[str] | None,
         timings: dict[str, float],
         scope: KeywordScope,
     ) -> list[_Candidate]:
@@ -280,7 +326,12 @@ class RetrievalService:
         def run() -> list[tuple[int, float]]:
             with self.db.transaction() as conn:
                 return keyword_candidates(
-                    conn, text, self.config.keyword_candidates, document_ids, scope
+                    conn,
+                    text,
+                    self.config.keyword_candidates,
+                    document_ids,
+                    scope,
+                    collection_ids,
                 )
 
         rows = await asyncio.to_thread(run)

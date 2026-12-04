@@ -12,6 +12,7 @@ dependencies = [
     "pypdfium2>=5.15,<6",
     "python-multipart>=0.0.20,<0.1",
     "sqlite-vec>=0.1.9,<0.2",
+    "psutil>=7.0,<8",
 ]
 
 [project.scripts]
@@ -23,6 +24,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.7",
     "mypy>=1.13",
+    "types-psutil>=7.0,<8",
 ]
 
 [build-system]
@@ -38,10 +40,17 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["integration: requires a running Ollama instance (opt-in, run with -m integration)"]
 addopts = "-m 'not integration'"
+# Print every thread's stack if a single test runs longer than this (hang diagnosis);
+# check.sh additionally stops the whole run at its time limit.
+faulthandler_timeout = 120
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# Only source files are checked: never hidden files (editor and tool temporaries such as
+# ".!123!x.py"), the built frontend or caches, even when a path is passed explicitly.
+extend-exclude = [".*", "src/localmind/static"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "ASYNC", "S", "RUF"]
@@ -57,6 +66,8 @@ ignore = ["S101"]
 "src/localmind/modules/documents/repository.py" = ["S608"]
 "src/localmind/modules/knowledge/store.py" = ["S608"]
 "src/localmind/modules/conversations/repository.py" = ["S608"]
+"src/localmind/modules/collections/repository.py" = ["S608"]
+"src/localmind/modules/assistant/repository.py" = ["S608"]
 "src/localmind/modules/rag/*.py" = ["RUF001"]
 "src/localmind/modules/knowledge/keyword.py" = ["S608", "RUF001"]
 "src/localmind/modules/knowledge/retrieval.py" = ["S608"]

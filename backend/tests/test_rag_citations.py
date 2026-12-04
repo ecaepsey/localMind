@@ -111,6 +111,9 @@ def test_history_drops_old_citation_markers() -> None:
         "The policy is not explicitly mentioned in the provided knowledge context.",
         "Цена не указана в базе знаний.",
         "Эта информация не упоминается в документах.",
+        "The provided context does not mention any payment providers.",
+        "Информация о стоимости доставки не предоставлена в документах.",
+        "Это внешняя информация, не содержащаяся в документах компании.",
     ],
 )
 def test_more_ways_of_saying_not_found(text: str) -> None:

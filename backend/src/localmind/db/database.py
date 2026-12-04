@@ -98,6 +98,16 @@ class Database:
         finally:
             conn.close()
 
+    @contextmanager
+    def connection(self) -> Iterator[sqlite3.Connection]:
+        """A short-lived connection outside a transaction, for statements that cannot run
+        inside one (VACUUM)."""
+        conn = self._open()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     def _open(self, *, vector: bool = False) -> sqlite3.Connection:
         # autocommit=True: no implicit transactions; `transaction()` issues BEGIN/COMMIT itself.
         conn = sqlite3.connect(self.path, autocommit=True, timeout=5.0)

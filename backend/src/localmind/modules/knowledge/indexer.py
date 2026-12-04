@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from localmind.core.activity import ActivityTracker
+from localmind.modules.jobs.control import ProcessingControl
 from localmind.modules.knowledge.models import EmbeddingIndex
 from localmind.modules.knowledge.store import IncompatibleVectorError, IndexStore
 from localmind.providers.base import ModelNotFound, ProviderError, ProviderUnavailable
@@ -57,12 +58,14 @@ class KnowledgeIndexer:
         *,
         batch_size: int = 8,
         activity: ActivityTracker | None = None,
+        control: ProcessingControl | None = None,
     ) -> None:
         self.store = store
         self.provider = provider
         self.model = model
         self.batch_size = batch_size
         self.activity = activity or ActivityTracker()
+        self.control = control or ProcessingControl()
         self.state = IndexerState(model=model)
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -161,6 +164,10 @@ class KnowledgeIndexer:
 
     async def _step(self) -> float | None:
         """Do one unit of work. Returns None to continue at once, or how long to wait."""
+        if self.control.paused:
+            self._idle.set()
+            await self.control.wait_resumed()
+            self._idle.clear()
         index = await self.target_index()
         if index is None:
             return (
@@ -188,6 +195,8 @@ class KnowledgeIndexer:
         count = 0
         try:
             while True:
+                if self.control.paused:
+                    break  # the document is picked up again after resuming
                 await self.activity.wait_idle(_MAX_YIELD_SECONDS)
                 pending = await asyncio.to_thread(
                     self.store.pending_chunks, index.id, document_id, self.batch_size

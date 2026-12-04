@@ -1,6 +1,7 @@
 """Business and assistant configuration. Independent of the AI provider and the model in use."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 # Defaults for an install that was never configured: a Russian-language assistant with generic,
@@ -59,3 +60,18 @@ class KnowledgeSettings:
     # Knowledge only: replace answers without a valid source citation with the
     # insufficient-knowledge message instead of only flagging them.
     strict_citations: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Assistant:
+    """One configured assistant (Phase 6): instructions, knowledge settings and the
+    collections it may retrieve from. Exactly one assistant is the default."""
+
+    id: int
+    configuration: AssistantConfiguration = field(default_factory=AssistantConfiguration)
+    knowledge: KnowledgeSettings = field(default_factory=KnowledgeSettings)
+    # None: every enabled document; otherwise only documents in these collections.
+    collection_ids: tuple[str, ...] | None = None
+    is_default: bool = False
+    created_at: datetime | None = None
+    updated_at: datetime | None = None

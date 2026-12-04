@@ -20,3 +20,6 @@ class ChatTurnRequest(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_MESSAGE_CHARS)
     ]
     model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    # Only for a new conversation; omitted means the default assistant. An existing
+    # conversation keeps its assistant.
+    assistant_id: Annotated[int, Field(ge=1)] | None = None

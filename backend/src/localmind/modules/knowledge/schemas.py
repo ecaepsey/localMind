@@ -142,6 +142,8 @@ class SearchRequest(BaseModel):
     mode: SearchMode = "hybrid"
     top_k: Annotated[int, Field(ge=1)] = 5
     document_ids: Annotated[list[str], Field(max_length=500)] | None = None
+    # Only documents in these collections (as an assistant limited to them would search).
+    collection_ids: Annotated[list[str], Field(max_length=200)] | None = None
 
 
 class RetrievedChunkSchema(BaseModel):

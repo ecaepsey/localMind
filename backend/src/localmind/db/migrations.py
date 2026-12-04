@@ -222,4 +222,53 @@ MIGRATIONS: tuple[Migration, ...] = (
         ALTER TABLE assistant_config ADD COLUMN knowledge_settings TEXT;
         """,
     ),
+    Migration(
+        5,
+        "administration",
+        """
+        -- Disabled documents stay stored and indexed but are never retrieved.
+        ALTER TABLE documents ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+
+        -- Collections group documents; a document may belong to several.
+        CREATE TABLE collections (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE document_collections (
+            collection_id TEXT NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
+            document_id TEXT NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
+            PRIMARY KEY (collection_id, document_id)
+        );
+        CREATE INDEX document_collections_document ON document_collections (document_id);
+
+        -- Several assistants. The Phase 2 assistant (id 1) becomes the default one. An
+        -- assistant with all_collections = 0 retrieves only from its assistant_collections.
+        ALTER TABLE assistant_config ADD COLUMN all_collections INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE assistant_config ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE assistant_config ADD COLUMN created_at TEXT;
+        ALTER TABLE assistant_config ADD COLUMN updated_at TEXT;
+        UPDATE assistant_config SET is_default = 1 WHERE id = 1;
+        CREATE UNIQUE INDEX assistant_config_one_default
+            ON assistant_config (is_default) WHERE is_default = 1;
+        CREATE TABLE assistant_collections (
+            assistant_id INTEGER NOT NULL REFERENCES assistant_config (id) ON DELETE CASCADE,
+            collection_id TEXT NOT NULL REFERENCES collections (id) ON DELETE CASCADE,
+            PRIMARY KEY (assistant_id, collection_id)
+        );
+
+        -- The assistant a conversation talks to; NULL means the default assistant (also
+        -- after its assistant is deleted).
+        ALTER TABLE conversations ADD COLUMN assistant_id INTEGER
+            REFERENCES assistant_config (id) ON DELETE SET NULL;
+
+        -- Small persistent application flags, such as paused background processing.
+        CREATE TABLE app_state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """,
+    ),
 )

@@ -1,17 +1,22 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react'
-import type { DocumentIndexing, DocumentList } from '../../api/types'
+import { bulkDocuments, listCollections } from '../../api/client'
+import type { BulkAction, BulkRequest, BulkResult, Collection, DocumentIndexing, DocumentList } from '../../api/types'
 import { useI18n } from '../../i18n/context'
 import { navigate } from '../../lib/navigation'
+import { Button, ErrorNote, Notice } from '../admin/ui'
+import { useAction, useLoad } from '../admin/hooks'
+import { useConfirm } from '../admin/useConfirm'
 import { indexingLabel, SEARCH_PATH } from '../knowledge/format'
 import { ModelCard } from '../knowledge/ModelCard'
 import { useDocumentIndexing } from '../knowledge/useDocumentIndexing'
 import { useKnowledgeStatus } from '../knowledge/useKnowledgeStatus'
 import { ACCEPT_ATTRIBUTE, formatDate, formatSize, totalPages } from './format'
 import { StatusPill } from './StatusPill'
-import { PAGE_SIZE, useDocumentList } from './useDocumentList'
+import { KNOWLEDGE_PATH } from './paths'
+import { PAGE_SIZE, useDocumentList, type ListFilters } from './useDocumentList'
 import { useUploads, type UploadError, type UploadItem } from './useUploads'
 
-export const KNOWLEDGE_PATH = '/knowledge'
+export { KNOWLEDGE_PATH } from './paths'
 // Used before the first list response arrives; the server's limit replaces it.
 const DEFAULT_MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
@@ -19,6 +24,7 @@ export function KnowledgeBasePage() {
   const { t } = useI18n()
   const list = useDocumentList()
   const knowledge = useKnowledgeStatus()
+  const collections = useLoad(listCollections)
   const maxBytes = list.data?.max_upload_bytes ?? DEFAULT_MAX_UPLOAD_BYTES
   const { refresh: refreshList } = list
   const { refresh: refreshKnowledge } = knowledge
@@ -29,6 +35,17 @@ export function KnowledgeBasePage() {
   const uploads = useUploads(maxBytes, t, onUploaded)
   const ids = (list.data?.items ?? []).filter((d) => d.status === 'processed').map((d) => d.id)
   const indexing = useDocumentIndexing(ids, list.data)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // "All documents matching the filters", not only the selected ones on this page.
+  const [allMatching, setAllMatching] = useState(false)
+  const clearSelection = () => {
+    setSelected(new Set())
+    setAllMatching(false)
+  }
+  const setFilters = (filters: ListFilters) => {
+    clearSelection()
+    list.setFilters(filters)
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
@@ -49,26 +66,247 @@ export function KnowledgeBasePage() {
         <DropZone maxBytes={maxBytes} onFiles={uploads.add} />
         {uploads.items.length > 0 && <UploadList items={uploads.items} onClear={uploads.clearFinished} />}
         {list.data && <Stats data={list.data} searchReady={knowledge.status?.documents.indexed ?? null} />}
-        <input
-          type="search"
-          value={list.query}
-          onChange={(e) => list.setQuery(e.target.value)}
-          placeholder={t('kb.search')}
-          aria-label={t('kb.search')}
-          className="w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-indigo-500 sm:max-w-sm dark:border-slate-700"
+        <Filters
+          query={list.query}
+          onQuery={(q) => {
+            clearSelection()
+            list.setQuery(q)
+          }}
+          filters={list.filters}
+          onFilters={setFilters}
+          collections={collections.data ?? []}
         />
+        {(selected.size > 0 || allMatching) && list.data && (
+          <BulkBar
+            count={allMatching ? list.data.total : selected.size}
+            pageFull={selected.size === list.data.items.length && list.data.total > list.data.items.length}
+            allMatching={allMatching}
+            onAllMatching={() => setAllMatching(true)}
+            request={(action, collectionId) => ({
+              action,
+              ...(allMatching
+                ? { filter: { q: list.search || undefined, ...list.filters } }
+                : { document_ids: [...selected] }),
+              ...(collectionId ? { collection_id: collectionId } : {}),
+            })}
+            collections={collections.data ?? []}
+            onDone={() => {
+              clearSelection()
+              list.refresh()
+              collections.refresh()
+              knowledge.refresh()
+            }}
+            onClear={clearSelection}
+          />
+        )}
         <DocumentTable
           data={list.data}
           error={list.error ? list.error.code : null}
           errorMessage={list.error?.message ?? ''}
           search={list.search}
+          filtered={Object.values(list.filters).some((v) => v !== undefined)}
           indexing={indexing}
+          collections={collections.data ?? []}
+          selected={selected}
+          allMatching={allMatching}
+          onSelect={(next) => {
+            setAllMatching(false)
+            setSelected(next)
+          }}
           page={list.page}
-          onPage={list.setPage}
+          onPage={(page) => {
+            clearSelection()
+            list.setPage(page)
+          }}
           onRetry={list.refresh}
         />
       </div>
     </div>
+  )
+}
+
+function Filters({
+  query,
+  onQuery,
+  filters,
+  onFilters,
+  collections,
+}: {
+  query: string
+  onQuery: (q: string) => void
+  filters: ListFilters
+  onFilters: (filters: ListFilters) => void
+  collections: Collection[]
+}) {
+  const { t } = useI18n()
+  const select =
+    'rounded-lg border border-slate-300 bg-transparent px-2 py-2 text-sm dark:border-slate-700 dark:bg-slate-900'
+  return (
+    <div className="flex flex-wrap gap-2">
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        placeholder={t('kb.search')}
+        aria-label={t('kb.search')}
+        className="w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-indigo-500 sm:w-64 dark:border-slate-700"
+      />
+      <select
+        aria-label={t('kb.filter.status')}
+        value={filters.status ?? ''}
+        onChange={(e) => onFilters({ ...filters, status: (e.target.value || undefined) as ListFilters['status'] })}
+        className={select}
+      >
+        <option value="">{t('kb.filter.anyStatus')}</option>
+        {(['processed', 'uploaded', 'processing', 'failed'] as const).map((status) => (
+          <option key={status} value={status}>
+            {t(`kb.status.${status}`)}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label={t('kb.filter.availability')}
+        value={filters.enabled === undefined ? '' : String(filters.enabled)}
+        onChange={(e) =>
+          onFilters({ ...filters, enabled: e.target.value === '' ? undefined : e.target.value === 'true' })
+        }
+        className={select}
+      >
+        <option value="">{t('kb.filter.anyAvailability')}</option>
+        <option value="true">{t('kb.filter.enabled')}</option>
+        <option value="false">{t('kb.filter.disabled')}</option>
+      </select>
+      <select
+        aria-label={t('kb.filter.collection')}
+        value={filters.collection ?? ''}
+        onChange={(e) => onFilters({ ...filters, collection: e.target.value || undefined })}
+        className={select}
+      >
+        <option value="">{t('kb.filter.anyCollection')}</option>
+        <option value="none">{t('kb.filter.noCollection')}</option>
+        {collections.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+const BULK_ACTIONS = ['enable', 'disable', 'reprocess', 'retry', 'cancel'] as const
+
+function BulkBar({
+  count,
+  pageFull,
+  allMatching,
+  onAllMatching,
+  request,
+  collections,
+  onDone,
+  onClear,
+}: {
+  count: number
+  pageFull: boolean
+  allMatching: boolean
+  onAllMatching: () => void
+  request: (action: BulkAction, collectionId?: string) => BulkRequest
+  collections: Collection[]
+  onDone: () => void
+  onClear: () => void
+}) {
+  const { t, errorText } = useI18n()
+  const action = useAction()
+  const { confirm, dialog } = useConfirm()
+  const [result, setResult] = useState<BulkResult | null>(null)
+  const [collection, setCollection] = useState('')
+
+  const run = async (bulk: BulkAction, collectionId?: string) => {
+    if (bulk === 'delete') {
+      const ok = await confirm({
+        title: t('kb.bulk.deleteTitle', { count }),
+        body: t('kb.bulk.deleteBody'),
+        confirmLabel: t('kb.bulk.delete'),
+        danger: true,
+      })
+      if (!ok) return
+    }
+    setResult(null)
+    const ok = await action.run(bulk, async () => setResult(await bulkDocuments(request(bulk, collectionId))))
+    if (ok) onDone()
+  }
+
+  return (
+    <section className="flex flex-col gap-2 rounded-2xl border border-indigo-200 bg-indigo-50 p-3 text-sm dark:border-indigo-900 dark:bg-indigo-950/40">
+      {dialog}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{t('kb.bulk.selected', { count })}</span>
+        {pageFull && !allMatching && (
+          <button onClick={onAllMatching} className="text-indigo-700 underline underline-offset-2 dark:text-indigo-300">
+            {t('kb.bulk.selectAll')}
+          </button>
+        )}
+        <button onClick={onClear} className="text-slate-600 underline underline-offset-2 dark:text-slate-300">
+          {t('kb.bulk.clear')}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {BULK_ACTIONS.map((bulk) => (
+          <Button key={bulk} small busy={action.busy === bulk} disabled={action.busy !== null} onClick={() => void run(bulk)}>
+            {t(`kb.bulk.${bulk}`)}
+          </Button>
+        ))}
+        <Button small tone="danger" busy={action.busy === 'delete'} disabled={action.busy !== null} onClick={() => void run('delete')}>
+          {t('kb.bulk.delete')}
+        </Button>
+        {collections.length > 0 && (
+          <span className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label={t('kb.filter.collection')}
+              value={collection}
+              onChange={(e) => setCollection(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="">{t('kb.bulk.chooseCollection')}</option>
+              {collections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              small
+              disabled={!collection || action.busy !== null}
+              busy={action.busy === 'add_to_collection'}
+              onClick={() => void run('add_to_collection', collection)}
+            >
+              {t('kb.bulk.addToCollection')}
+            </Button>
+            <Button
+              small
+              disabled={!collection || action.busy !== null}
+              busy={action.busy === 'remove_from_collection'}
+              onClick={() => void run('remove_from_collection', collection)}
+            >
+              {t('kb.bulk.removeFromCollection')}
+            </Button>
+          </span>
+        )}
+      </div>
+      {action.error !== null && <ErrorNote error={action.error} />}
+      {result && (
+        <Notice tone={result.failed.length ? 'warning' : 'success'}>
+          {t('kb.bulk.result', { done: result.succeeded, failed: result.failed.length })}
+          {result.failed.length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {[...new Set(result.failed.map((f) => errorText(f.code, f.message)))].map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          )}
+        </Notice>
+      )}
+    </section>
   )
 }
 
@@ -211,6 +449,7 @@ function Stats({ data, searchReady }: { data: DocumentList; searchReady: number 
     [t('kb.stats.searchReady'), searchReady ?? 0, 'text-emerald-700 dark:text-emerald-400'],
     [t('kb.stats.inProgress'), stats.uploaded + stats.processing, 'text-sky-700 dark:text-sky-400'],
     [t('kb.stats.failed'), stats.failed, stats.failed ? 'text-red-700 dark:text-red-400' : ''],
+    [t('kb.stats.disabled'), stats.disabled, ''],
   ]
   return (
     <dl className="grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -227,15 +466,34 @@ function Stats({ data, searchReady }: { data: DocumentList; searchReady: number 
 interface TableProps {
   data: DocumentList | null
   indexing: Record<string, DocumentIndexing>
+  collections: Collection[]
   error: string | null
   errorMessage: string
   search: string
+  filtered: boolean
+  selected: Set<string>
+  allMatching: boolean
+  onSelect: (selected: Set<string>) => void
   page: number
   onPage: (page: number) => void
   onRetry: () => void
 }
 
-function DocumentTable({ data, indexing, error, errorMessage, search, page, onPage, onRetry }: TableProps) {
+function DocumentTable({
+  data,
+  indexing,
+  collections,
+  error,
+  errorMessage,
+  search,
+  filtered,
+  selected,
+  allMatching,
+  onSelect,
+  page,
+  onPage,
+  onRetry,
+}: TableProps) {
   const { t, locale, errorText } = useI18n()
   if (error && !data) {
     return (
@@ -253,17 +511,34 @@ function DocumentTable({ data, indexing, error, errorMessage, search, page, onPa
   if (data.items.length === 0) {
     return (
       <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">
-        {search ? t('kb.noResults', { query: search }) : t('kb.empty')}
+        {search ? t('kb.noResults', { query: search }) : filtered ? t('kb.noMatches') : t('kb.empty')}
       </p>
     )
   }
   const pages = totalPages(data.total, PAGE_SIZE)
+  const names = new Map(collections.map((c) => [c.id, c.name]))
+  const pageIds = data.items.map((d) => d.id)
+  const allOnPage = allMatching || pageIds.every((id) => selected.has(id))
+  const toggle = (id: string) => {
+    const next = new Set(allMatching ? pageIds : selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    onSelect(next)
+  }
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
             <tr>
+              <th className="w-8 py-2.5 pl-4">
+                <input
+                  type="checkbox"
+                  aria-label={t('kb.bulk.selectPage')}
+                  checked={allOnPage}
+                  onChange={() => onSelect(allOnPage ? new Set() : new Set(pageIds))}
+                />
+              </th>
               <th className="px-4 py-2.5 font-medium">{t('kb.col.name')}</th>
               <th className="px-4 py-2.5 text-right font-medium">{t('kb.col.size')}</th>
               <th className="px-4 py-2.5 text-right font-medium">{t('kb.col.parts')}</th>
@@ -279,15 +554,40 @@ function DocumentTable({ data, indexing, error, errorMessage, search, page, onPa
                 className="cursor-pointer border-b border-slate-100 last:border-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/50"
                 onClick={() => navigate(`${KNOWLEDGE_PATH}/${doc.id}`)}
               >
+                <td className="py-2.5 pl-4" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={t('kb.bulk.select', { name: doc.filename })}
+                    checked={allMatching || selected.has(doc.id)}
+                    onChange={() => toggle(doc.id)}
+                  />
+                </td>
                 <td className="max-w-xs px-4 py-2.5">
                   <a
                     href={`${KNOWLEDGE_PATH}/${doc.id}`}
                     onClick={(e) => e.preventDefault()}
-                    className="block truncate font-medium"
+                    className={'block truncate font-medium ' + (doc.enabled ? '' : 'text-slate-400 line-through')}
                     title={doc.filename}
                   >
                     {doc.filename}
                   </a>
+                  {(!doc.enabled || doc.collection_ids.length > 0) && (
+                    <span className="mt-0.5 flex flex-wrap gap-1">
+                      {!doc.enabled && (
+                        <span className="rounded bg-slate-200 px-1.5 text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          {t('kb.disabled')}
+                        </span>
+                      )}
+                      {doc.collection_ids.map((id) => (
+                        <span
+                          key={id}
+                          className="rounded bg-indigo-50 px-1.5 text-xs text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200"
+                        >
+                          {names.get(id) ?? '…'}
+                        </span>
+                      ))}
+                    </span>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap tabular-nums">{formatSize(doc.file_size, t)}</td>
                 <td className="px-4 py-2.5 text-right tabular-nums">{doc.status === 'processed' ? doc.chunk_count : '—'}</td>

@@ -20,6 +20,7 @@ from localmind.modules.documents.models import Document
 from localmind.modules.documents.pipeline import ProcessedFile, ProcessingFailure
 from localmind.modules.documents.repository import DocumentRepository
 from localmind.modules.documents.storage import DocumentStorage
+from localmind.modules.jobs.control import ProcessingControl
 
 logger = logging.getLogger(__name__)
 
@@ -38,12 +39,14 @@ class DocumentProcessor:
         concurrency: int = 1,
         time_limit: float = 300.0,
         runner: Runner = run_isolated,
+        control: ProcessingControl | None = None,
     ) -> None:
         self.repository = repository
         self.storage = storage
         self.config = config
         self.time_limit = time_limit
         self._runner = runner
+        self.control = control or ProcessingControl()
         self._slots = asyncio.Semaphore(concurrency)
         self._wake = asyncio.Event()
         self._dispatcher: asyncio.Task[None] | None = None
@@ -90,7 +93,11 @@ class DocumentProcessor:
 
     async def _dispatch(self) -> None:
         while True:
+            await self.control.wait_resumed()
             await self._slots.acquire()
+            if self.control.paused:  # paused while waiting for a free slot
+                self._slots.release()
+                continue
             # Clear before looking, so a notify() during the lookup is not lost.
             self._wake.clear()
             try:
@@ -103,6 +110,11 @@ class DocumentProcessor:
             if document is None:
                 self._slots.release()
                 await self._wake.wait()
+                continue
+            if self.control.paused:
+                # Paused while the document was being claimed: put it back untouched.
+                await asyncio.to_thread(self.repository.unclaim, document.id, document.generation)
+                self._slots.release()
                 continue
             # A reprocess can requeue a document whose old job is still stopping.
             await self.cancel(document.id)

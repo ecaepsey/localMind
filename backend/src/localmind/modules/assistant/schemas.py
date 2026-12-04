@@ -4,12 +4,14 @@ PUT bodies are full replacements: every field is required. Strings are trimmed, 
 list items are dropped.
 """
 
+from datetime import datetime
 from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from localmind.modules.assistant.models import (
     MAX_KNOWLEDGE_TOP_K,
+    Assistant,
     AssistantConfiguration,
     BusinessProfile,
     KnowledgeMode,
@@ -124,3 +126,37 @@ class KnowledgeSettingsSchema(BaseModel):
             knowledge_budget_tokens=self.knowledge_budget_tokens,
             strict_citations=self.strict_citations,
         )
+
+
+CollectionIdField = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+class AssistantInputSchema(AssistantConfigSchema):
+    """Create or replace an assistant. `collection_ids` None: every enabled document;
+    a list: only documents in those collections (an empty list: no documents)."""
+
+    knowledge: KnowledgeSettingsSchema
+    collection_ids: Annotated[list[CollectionIdField], Field(max_length=200)] | None
+
+
+class AssistantSchema(AssistantInputSchema):
+    id: int
+    is_default: bool
+    created_at: datetime | None
+    updated_at: datetime | None
+
+    @classmethod
+    def from_assistant(cls, a: Assistant) -> Self:
+        return cls(
+            **AssistantConfigSchema.from_domain(a.configuration).model_dump(),
+            knowledge=KnowledgeSettingsSchema.from_domain(a.knowledge),
+            collection_ids=list(a.collection_ids) if a.collection_ids is not None else None,
+            id=a.id,
+            is_default=a.is_default,
+            created_at=a.created_at,
+            updated_at=a.updated_at,
+        )
+
+
+class AssistantListSchema(BaseModel):
+    items: list[AssistantSchema]

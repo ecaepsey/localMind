@@ -25,7 +25,9 @@ async def knowledge_status(service: KnowledgeServiceDep) -> KnowledgeStatusSchem
 
 @router.post("/knowledge/search")
 async def search(body: SearchRequest, service: KnowledgeServiceDep) -> SearchResponse:
-    result = await service.search(body.query, body.top_k, body.mode, body.document_ids)
+    result = await service.search(
+        body.query, body.top_k, body.mode, body.document_ids, body.collection_ids
+    )
     return SearchResponse.from_domain(result)
 
 

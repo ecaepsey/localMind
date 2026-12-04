@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, listDocuments } from '../../api/client'
-import type { DocumentList } from '../../api/types'
+import type { DocumentFilter, DocumentList } from '../../api/types'
 
 export const PAGE_SIZE = 25
 const POLL_MS = 2000
 const SEARCH_DELAY_MS = 250
 
-/** The document list with search and paging; refreshes itself while documents are processing. */
+export type ListFilters = Omit<DocumentFilter, 'q'>
+
+/** A collection to filter by from the address (`?collection=…`), e.g. from the Collections page. */
+function initialFilters(): ListFilters {
+  const collection = new URLSearchParams(window.location.search).get('collection')
+  return collection ? { collection } : {}
+}
+
+/**
+ * The document list with search, filters and paging; refreshes itself while documents are
+ * processing.
+ */
 export function useDocumentList() {
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
+  const [filters, setFiltersState] = useState<ListFilters>(initialFilters)
   const [page, setPage] = useState(0)
   const [data, setData] = useState<DocumentList | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
@@ -26,7 +38,7 @@ export function useDocumentList() {
 
   useEffect(() => {
     const controller = new AbortController()
-    listDocuments({ q: search, offset: page * PAGE_SIZE, limit: PAGE_SIZE }, controller.signal)
+    listDocuments({ q: search, ...filters, offset: page * PAGE_SIZE, limit: PAGE_SIZE }, controller.signal)
       .then((list) => {
         // Deleting the last document on a page moves back a page.
         if (list.items.length === 0 && page > 0) setPage(page - 1)
@@ -38,7 +50,7 @@ export function useDocumentList() {
         setError(err instanceof ApiError ? err : new ApiError('unexpected', '', false))
       })
     return () => controller.abort()
-  }, [search, page, version])
+  }, [search, filters, page, version])
 
   const pending = data ? data.stats.uploaded + data.stats.processing > 0 : false
   useEffect(() => {
@@ -47,5 +59,10 @@ export function useDocumentList() {
     return () => clearInterval(timer)
   }, [pending, refresh])
 
-  return { query, setQuery, search, page, setPage, data, error, refresh }
+  const setFilters = useCallback((next: ListFilters) => {
+    setFiltersState(next)
+    setPage(0)
+  }, [])
+
+  return { query, setQuery, search, filters, setFilters, page, setPage, data, error, refresh }
 }

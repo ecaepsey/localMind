@@ -1,25 +1,22 @@
 import { useEffect, useState } from 'react'
-import { getKnowledgeSettings, getKnowledgeStatus } from '../../api/client'
-import type { KnowledgeSettings, KnowledgeStatus } from '../../api/types'
+import { getKnowledgeStatus } from '../../api/client'
+import type { Assistant, KnowledgeStatus } from '../../api/types'
 import { useI18n } from '../../i18n/context'
 import type { MessageKey } from '../../i18n/messages'
 
 const REFRESH_MS = 30_000
 
 /** The assistant's knowledge mode and whether the knowledge base can be used, in plain words. */
-export function KnowledgeBadge({ refreshKey }: { refreshKey: unknown }) {
+export function KnowledgeBadge({ refreshKey, assistant }: { refreshKey: unknown; assistant: Assistant | null }) {
   const { t } = useI18n()
-  const [settings, setSettings] = useState<KnowledgeSettings | null>(null)
+  const settings = assistant?.knowledge ?? null
   const [status, setStatus] = useState<KnowledgeStatus | null>(null)
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([getKnowledgeSettings(controller.signal), getKnowledgeStatus(controller.signal)])
-      .then(([s, k]) => {
-        setSettings(s)
-        setStatus(k)
-      })
+    getKnowledgeStatus(controller.signal)
+      .then(setStatus)
       .catch(() => {
         // The badge is informational; the chat shows its own errors.
       })

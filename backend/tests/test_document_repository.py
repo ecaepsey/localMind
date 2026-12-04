@@ -109,7 +109,11 @@ def test_status_filter_and_stats(repo: DocumentRepository) -> None:
     assert claimed is not None
     repo.fail(claimed.id, claimed.generation, "pdf_corrupted", "Broken")
     repo.claim_next()
-    assert repo.stats() == DocumentStats(total=4, uploaded=1, processing=1, processed=1, failed=1)
+    stats = repo.stats()
+    assert stats == DocumentStats(
+        total=4, uploaded=1, processing=1, processed=1, failed=1, total_bytes=stats.total_bytes
+    )
+    assert stats.total_bytes == sum(d.file_size for d in repo.list_documents()[0])
     assert [d.status for d in repo.list_documents(status="failed")[0]] == ["failed"]
 
 

@@ -224,7 +224,18 @@ def test_keyword_index_follows_chunks(db: Database, repo: DocumentRepository) ->
 def test_migration_backfills_keyword_index_for_existing_chunks(tmp_path: Path) -> None:
     db = Database(tmp_path / "old.db")
     db.initialize(MIGRATIONS[:2])  # a Phase 3 database
-    repo = DocumentRepository(db)
-    add_document(repo, ["Существующий документ DEVICE-X200"], sections=[("Раздел",)])
-    assert db.initialize() == [3, 4]
+    # Written with SQL: the current repository expects columns added by later migrations.
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO documents (id, original_filename, storage_path, mime_type, file_size, "
+            "checksum, status, created_at, updated_at) VALUES "
+            "('d1', 'a.md', 'd1/original.md', 'text/markdown', 1, 'c1', 'processed', '', '')"
+        )
+        conn.execute(
+            "INSERT INTO document_chunks (document_id, chunk_index, content, token_count, "
+            "section_title, section_path, content_checksum, created_at) VALUES "
+            "('d1', 0, 'Существующий документ DEVICE-X200', 9, 'Раздел', '[\"Раздел\"]', "
+            "'x', '')"
+        )
+    assert db.initialize() == [3, 4, 5]
     assert search_rows(db, '"DEVICE-X200"') == [("Существующий документ DEVICE-X200", "Раздел")]

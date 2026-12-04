@@ -1,5 +1,16 @@
 import { useCallback, useRef, useState } from 'react'
+import { listAssistants } from './api/client'
 import { StatusBadge } from './components/StatusBadge'
+import { AdminLayout } from './features/admin/AdminLayout'
+import { adminSection, ADMIN_PATHS } from './features/admin/paths'
+import { AssistantsPage } from './features/admin/AssistantsPage'
+import { BackupPage } from './features/admin/BackupPage'
+import { CollectionsPage } from './features/admin/CollectionsPage'
+import { DashboardPage } from './features/admin/DashboardPage'
+import { HealthPage } from './features/admin/HealthPage'
+import { JobsPage } from './features/admin/JobsPage'
+import { useLoad } from './features/admin/hooks'
+import { AssistantPicker } from './features/chat/AssistantPicker'
 import { ChatView } from './features/chat/ChatView'
 import { DocumentPage } from './features/documents/DocumentPage'
 import { KNOWLEDGE_PATH, KnowledgeBasePage } from './features/documents/KnowledgeBasePage'
@@ -13,7 +24,6 @@ import { useI18n } from './i18n/context'
 import { LOCALES, isLocale } from './i18n/translate'
 import { navigate, usePathname } from './lib/navigation'
 
-const SETTINGS_PATH = '/settings'
 const CONVERSATION_PREFIX = '/c/'
 
 export default function App() {
@@ -27,14 +37,24 @@ export default function App() {
     setListVersion((v) => v + 1)
   }, [])
   const isChatPath = path === '/' || routeConversation !== null
-  const chat = useChat({ conversationId: isChatPath ? routeConversation : undefined, onConversationCreated })
+  const assistants = useLoad(listAssistants)
+  const [chosenAssistant, setChosenAssistant] = useState<number | null>(null)
+  const chat = useChat({
+    conversationId: isChatPath ? routeConversation : undefined,
+    onConversationCreated,
+    assistantId: chosenAssistant,
+  })
   const chatPath = chat.conversationId ? `${CONVERSATION_PREFIX}${chat.conversationId}` : '/'
-  const onSettings = path === SETTINGS_PATH
-  const onKnowledge = path === KNOWLEDGE_PATH || path.startsWith(`${KNOWLEDGE_PATH}/`)
+  const section = adminSection(path)
   const onSearch = path === SEARCH_PATH
   const documentId =
     !onSearch && path.startsWith(`${KNOWLEDGE_PATH}/`) ? path.slice(KNOWLEDGE_PATH.length + 1) : null
-  const onChat = !onSettings && !onKnowledge
+  const onChat = section === null
+  // The assistant of the conversation shown, or the one chosen for a new conversation.
+  const assistantList = assistants.data ?? []
+  const defaultAssistant = assistantList.find((a) => a.is_default) ?? null
+  const currentAssistant =
+    assistantList.find((a) => a.id === (chat.messages.length ? chat.assistantId : chosenAssistant)) ?? defaultAssistant
   const settingsDirty = useRef(false)
   const onDirtyChange = useCallback((dirty: boolean) => {
     settingsDirty.current = dirty
@@ -47,18 +67,15 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
-      <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
         <h1 className="text-base font-semibold">LocalMind</h1>
         <StatusBadge />
         <nav className="ml-auto flex items-center gap-1 text-sm">
           <NavLink active={onChat} onClick={() => go(chatPath)}>
             {t('nav.chat')}
           </NavLink>
-          <NavLink active={onKnowledge} onClick={() => go(KNOWLEDGE_PATH)}>
-            {t('nav.knowledge')}
-          </NavLink>
-          <NavLink active={onSettings} onClick={() => go(SETTINGS_PATH)}>
-            {t('nav.settings')}
+          <NavLink active={!onChat} onClick={() => go(ADMIN_PATHS.dashboard)}>
+            {t('nav.admin')}
           </NavLink>
         </nav>
         <select
@@ -75,7 +92,10 @@ export default function App() {
         </select>
         {onChat && (
           <button
-            onClick={() => go('/')}
+            onClick={() => {
+              assistants.refresh()
+              go('/')
+            }}
             disabled={chat.messages.length === 0}
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:hover:bg-slate-800"
           >
@@ -83,14 +103,30 @@ export default function App() {
           </button>
         )}
       </header>
-      {onSettings ? (
-        <SettingsPage onDirtyChange={onDirtyChange} />
-      ) : onSearch ? (
-        <SearchPage />
-      ) : documentId ? (
-        <DocumentPage key={documentId} id={documentId} />
-      ) : onKnowledge ? (
-        <KnowledgeBasePage />
+      {section !== null ? (
+        <AdminLayout section={section} onNavigate={go}>
+          {section === 'settings' ? (
+            <SettingsPage onDirtyChange={onDirtyChange} onNavigate={go} />
+          ) : onSearch ? (
+            <SearchPage />
+          ) : documentId ? (
+            <DocumentPage key={documentId} id={documentId} />
+          ) : section === 'documents' ? (
+            <KnowledgeBasePage />
+          ) : section === 'collections' ? (
+            <CollectionsPage onNavigate={go} />
+          ) : section === 'assistants' ? (
+            <AssistantsPage />
+          ) : section === 'jobs' ? (
+            <JobsPage onNavigate={go} />
+          ) : section === 'health' ? (
+            <HealthPage onNavigate={go} />
+          ) : section === 'backup' ? (
+            <BackupPage />
+          ) : (
+            <DashboardPage onNavigate={go} />
+          )}
+        </AdminLayout>
       ) : (
         <div className="flex min-h-0 flex-1">
           <aside
@@ -117,7 +153,13 @@ export default function App() {
               >
                 {t('conv.show')}
               </button>
-              <KnowledgeBadge refreshKey={chat.streaming} />
+              <AssistantPicker
+                assistants={assistantList}
+                current={currentAssistant}
+                locked={chat.messages.length > 0}
+                onChoose={setChosenAssistant}
+              />
+              <KnowledgeBadge refreshKey={chat.streaming} assistant={currentAssistant} />
             </div>
             <ChatView
               messages={chat.messages}
@@ -139,7 +181,7 @@ function NavLink({ active, onClick, children }: { active: boolean; onClick: () =
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
       className={
-        'rounded-lg px-3 py-1.5 ' +
+        'whitespace-nowrap rounded-lg px-2 py-1.5 sm:px-3 ' +
         (active
           ? 'bg-slate-200 font-medium dark:bg-slate-800'
           : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800')

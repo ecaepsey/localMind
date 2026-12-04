@@ -101,7 +101,10 @@ def test_multiple_uploads_and_listing(client: TestClient) -> None:
         "processing": 0,
         "processed": 3,
         "failed": 0,
+        "disabled": 0,
+        "total_bytes": listing["stats"]["total_bytes"],
     }
+    assert listing["stats"]["total_bytes"] == sum(d["file_size"] for d in listing["items"])
     page = client.get(API, params={"offset": 1, "limit": 1}).json()
     assert ([d["id"] for d in page["items"]], page["total"]) == ([ids[1]], 3)
     search = client.get(API, params={"q": "DOC-2"}).json()

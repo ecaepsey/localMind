@@ -27,8 +27,9 @@ _NOT_FOUND = re.compile(
     r"(could ?n[o']t find|did not find|didn't find|no information|"
     r"(?:is |are )?not (?:explicitly )?(?:specified|mentioned|stated|provided|described|covered|"
     r"included|found)|not (?:in|covered by) the (?:company'?s )?(?:knowledge base|documents)|"
+    r"(?:does|do) not (?:contain|mention|include|cover|provide)|"
     r"не наш[её]л|не удалось найти|нет (?:информации|сведений|данных)|отсутству|"
-    r"не (?:указан|упомина|описан|приведен|приведён))",
+    r"не (?:указан|упомина|описан|приведен|приведён|предоставлен|содерж))",
     re.IGNORECASE,
 )
 

@@ -15,6 +15,8 @@ import { indexingLabel } from '../knowledge/format'
 import { useDocumentIndexing } from '../knowledge/useDocumentIndexing'
 import { formatDate, formatSize, isPending } from './format'
 import { KNOWLEDGE_PATH } from './KnowledgeBasePage'
+import { ManageDocument } from './ManageDocument'
+import { useConfirm } from '../admin/useConfirm'
 import { StatusPill } from './StatusPill'
 
 const POLL_MS = 2000
@@ -28,6 +30,7 @@ export function DocumentPage({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
+  const { confirm, dialog } = useConfirm()
 
   useEffect(() => {
     const controller = new AbortController()
@@ -99,7 +102,14 @@ export function DocumentPage({ id }: { id: string }) {
     <Page>
       {back}
       <div className="flex flex-wrap items-start gap-3">
-        <h2 className="min-w-0 flex-1 text-xl font-semibold break-words">{doc.filename}</h2>
+        <h2 className={'min-w-0 flex-1 text-xl font-semibold break-words ' + (doc.enabled ? '' : 'text-slate-400')}>
+          {doc.filename}
+        </h2>
+        {!doc.enabled && (
+          <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            {t('kb.disabled')}
+          </span>
+        )}
         <StatusPill status={doc.status} />
       </div>
 
@@ -145,10 +155,13 @@ export function DocumentPage({ id }: { id: string }) {
         )}
         <button
           disabled={busy}
-          onClick={() => {
-            if (window.confirm(t('doc.deleteConfirm', { name: doc.filename }))) {
-              void run(() => deleteDocument(doc.id), () => navigate(KNOWLEDGE_PATH))
-            }
+          onClick={async () => {
+            const ok = await confirm({
+              title: t('doc.deleteConfirm', { name: doc.filename }),
+              confirmLabel: t('doc.delete'),
+              danger: true,
+            })
+            if (ok) void run(() => deleteDocument(doc.id), () => navigate(KNOWLEDGE_PATH))
           }}
           className={`${buttonClass} text-red-700 dark:text-red-300`}
         >
@@ -160,6 +173,8 @@ export function DocumentPage({ id }: { id: string }) {
           {t('doc.actionFailed')} {errorText(actionError.code, actionError.message)}
         </p>
       )}
+      {dialog}
+      <ManageDocument key={`${doc.id}-${doc.updated_at}`} doc={doc} onChanged={reload} />
 
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <h3 className="font-semibold">{t('doc.preview')}</h3>

@@ -16,6 +16,8 @@ class Conversation:
     title: str
     created_at: datetime
     updated_at: datetime
+    # None: the default assistant (also after the conversation's assistant was deleted).
+    assistant_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

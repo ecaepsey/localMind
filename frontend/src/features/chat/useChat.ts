@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { ApiError, getConversation, streamChat } from '../../api/client'
 import type { ChatStreamEvent } from '../../api/types'
 import { newId } from '../../lib/id'
@@ -10,15 +10,21 @@ interface Options {
   conversationId: string | null | undefined
   // Called when the server created a conversation for the first message.
   onConversationCreated: (id: string) => void
+  // The assistant for a new conversation; null or omitted: the default assistant.
+  assistantId?: number | null
 }
 
-export function useChat({ conversationId, onConversationCreated }: Options) {
+export function useChat({ conversationId, onConversationCreated, assistantId: chosenAssistant = null }: Options) {
   const [state, dispatch] = useReducer(chatReducer, initialChatState)
+  // The assistant of the conversation shown (null: the default assistant).
+  const [conversationAssistant, setConversationAssistant] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const createdRef = useRef(onConversationCreated)
+  const chosenRef = useRef(chosenAssistant)
   useEffect(() => {
     createdRef.current = onConversationCreated
-  }, [onConversationCreated])
+    chosenRef.current = chosenAssistant
+  }, [onConversationCreated, chosenAssistant])
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
@@ -29,12 +35,14 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
     if (conversationId === null) {
       abortRef.current?.abort()
       dispatch({ type: 'reset' })
+      setConversationAssistant(null)
       return
     }
     const controller = new AbortController()
     getConversation(conversationId, controller.signal)
       .then((detail) => {
         dispatch({ type: 'load', conversationId, messages: detail.messages.map(fromStored) })
+        setConversationAssistant(detail.conversation.assistant_id)
       })
       .catch(() => {
         if (!controller.signal.aborted) dispatch({ type: 'reset' })
@@ -57,6 +65,7 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
               knowledgeMode: event.knowledge_mode,
             })
             if (existingConversation === null) createdRef.current(event.conversation_id)
+            setConversationAssistant(event.assistant_id ?? null)
             break
           case 'retrieval':
             dispatch({
@@ -106,7 +115,11 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
           {
             message,
             client_message_id: clientMessageId,
-            ...(existingConversation ? { conversation_id: existingConversation } : {}),
+            ...(existingConversation
+              ? { conversation_id: existingConversation }
+              : chosenRef.current !== null
+                ? { assistant_id: chosenRef.current }
+                : {}),
           },
           onEvent,
           controller.signal,
@@ -161,6 +174,7 @@ export function useChat({ conversationId, onConversationCreated }: Options) {
 
   return {
     conversationId: state.conversationId,
+    assistantId: conversationAssistant,
     messages: state.messages,
     streaming: isStreaming(state),
     send,

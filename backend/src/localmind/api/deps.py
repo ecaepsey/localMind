@@ -5,11 +5,15 @@ from fastapi import Depends, Request
 from localmind.core.activity import ActivityTracker
 from localmind.core.config import Settings
 from localmind.db import Database
+from localmind.modules.admin.service import AdminService
 from localmind.modules.assistant.repository import ConfigRepository
+from localmind.modules.backup.service import BackupService
 from localmind.modules.chat.prompt import PromptBuilder
 from localmind.modules.chat.service import ChatService
+from localmind.modules.collections.repository import CollectionRepository
 from localmind.modules.conversations.repository import ConversationRepository
 from localmind.modules.documents.service import DocumentService
+from localmind.modules.jobs.service import JobsService
 from localmind.modules.knowledge.service import KnowledgeService
 from localmind.modules.rag.service import RAGService
 from localmind.providers.base import AIProvider
@@ -33,6 +37,14 @@ def get_config_repository(request: Request) -> ConfigRepository:
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
 ProviderDep = Annotated[AIProvider, Depends(get_provider)]
 ConfigRepositoryDep = Annotated[ConfigRepository, Depends(get_config_repository)]
+
+
+def get_collection_repository(request: Request) -> CollectionRepository:
+    database: Database = request.app.state.database
+    return CollectionRepository(database)
+
+
+CollectionRepositoryDep = Annotated[CollectionRepository, Depends(get_collection_repository)]
 
 
 def get_prompt_builder(settings: SettingsDep) -> PromptBuilder:
@@ -94,3 +106,35 @@ def get_rag_service(request: Request, settings: SettingsDep, chat: ChatServiceDe
 
 
 RAGServiceDep = Annotated[RAGService, Depends(get_rag_service)]
+
+
+def get_jobs_service(request: Request) -> JobsService:
+    service: JobsService = request.app.state.jobs
+    return service
+
+
+JobsServiceDep = Annotated[JobsService, Depends(get_jobs_service)]
+
+
+def get_admin_service(request: Request) -> AdminService:
+    state = request.app.state
+    return AdminService(
+        state.settings,
+        state.database,
+        state.provider,
+        state.documents,
+        state.knowledge,
+        state.jobs,
+        state.backups_dir,
+    )
+
+
+AdminServiceDep = Annotated[AdminService, Depends(get_admin_service)]
+
+
+def get_backup_service(request: Request) -> BackupService:
+    service: BackupService = request.app.state.backups
+    return service
+
+
+BackupServiceDep = Annotated[BackupService, Depends(get_backup_service)]

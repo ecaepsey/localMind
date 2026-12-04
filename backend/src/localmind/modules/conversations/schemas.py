@@ -20,10 +20,18 @@ class ConversationSchema(BaseModel):
     title: str
     created_at: datetime
     updated_at: datetime
+    # None: the default assistant.
+    assistant_id: int | None
 
     @classmethod
     def from_domain(cls, c: Conversation) -> Self:
-        return cls(id=c.id, title=c.title, created_at=c.created_at, updated_at=c.updated_at)
+        return cls(
+            id=c.id,
+            title=c.title,
+            created_at=c.created_at,
+            updated_at=c.updated_at,
+            assistant_id=c.assistant_id,
+        )
 
 
 class ConversationListSchema(BaseModel):

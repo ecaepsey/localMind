@@ -72,13 +72,14 @@ def keyword_candidates(
     limit: int,
     document_ids: Sequence[str] | None = None,
     scope: KeywordScope = "any",
+    collection_ids: Sequence[str] | None = None,
 ) -> list[tuple[int, float]]:
     """(chunk id, BM25 score; lower is better) of the best keyword matches among chunks of
-    processed documents."""
+    processed, enabled documents in scope (see `document_scope`)."""
     query = build_query(text, scope)
     if query is None:
         return []
-    filter_sql, params = _document_filter(document_ids)
+    filter_sql, params = document_scope(document_ids, collection_ids)
     rows = conn.execute(
         "SELECT s.rowid, bm25(chunk_search, ?, ?) AS score FROM chunk_search s "
         "JOIN document_chunks c ON c.id = s.rowid "
@@ -90,9 +91,26 @@ def keyword_candidates(
     return [(int(row[0]), float(row[1])) for row in rows]
 
 
-def _document_filter(document_ids: Sequence[str] | None) -> tuple[str, list[str]]:
-    if document_ids is None:
-        return "", []
-    if not document_ids:
-        return "AND 0", []
-    return f"AND c.document_id IN ({', '.join('?' * len(document_ids))})", list(document_ids)
+def document_scope(
+    document_ids: Sequence[str] | None, collection_ids: Sequence[str] | None
+) -> tuple[str, list[str]]:
+    """SQL conditions on `d` (documents) and `c` (chunks) that every search applies: only
+    enabled documents, optionally only the given documents and only members of the given
+    collections (an empty list matches nothing). This is where collection access for
+    assistants is enforced, independently of any prompt."""
+    sql: list[str] = ["AND d.enabled = 1"]
+    params: list[str] = []
+    if document_ids is not None:
+        if not document_ids:
+            return "AND 0", []
+        sql.append(f"AND c.document_id IN ({', '.join('?' * len(document_ids))})")
+        params.extend(document_ids)
+    if collection_ids is not None:
+        if not collection_ids:
+            return "AND 0", []
+        sql.append(
+            "AND c.document_id IN (SELECT document_id FROM document_collections "
+            f"WHERE collection_id IN ({', '.join('?' * len(collection_ids))}))"
+        )
+        params.extend(collection_ids)
+    return " ".join(sql), params

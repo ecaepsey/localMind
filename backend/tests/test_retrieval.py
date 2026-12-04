@@ -5,6 +5,7 @@ import pytest
 
 from localmind.core.errors import AppError
 from localmind.db import Database
+from localmind.modules.collections.repository import CollectionRepository
 from localmind.modules.documents.repository import DocumentRepository
 from localmind.modules.knowledge.indexer import KnowledgeIndexer
 from localmind.modules.knowledge.keyword import build_query, is_identifier
@@ -344,3 +345,68 @@ async def test_separate_keyword_query(env: Env) -> None:
     )
     keyword_hits = [r.content for r in result.results if r.keyword_rank]
     assert keyword_hits and all("ERR_CONNECTION_TIMEOUT" in c for c in keyword_hits)
+
+
+# Phase 6: disabled documents and collections are enforced in every search mode
+
+
+async def test_disabled_documents_never_appear(env: Env) -> None:
+    env.repo.set_enabled([env.ids["terminal-guide.pdf"]], False)
+    for mode in ("semantic", "keyword", "hybrid"):
+        result = await env.service.search("payment terminal error 502", mode=mode, top_k=50)
+        names = {r.document_name for r in result.results}
+        assert "terminal-guide.pdf" not in names and names, mode
+    env.repo.set_enabled([env.ids["terminal-guide.pdf"]], True)
+    result = await env.service.search("payment terminal error 502", mode="semantic", top_k=50)
+    assert "terminal-guide.pdf" in {r.document_name for r in result.results}
+
+
+async def test_collections_limit_every_search_mode(env: Env) -> None:
+    collections = CollectionRepository(env.db)
+    tech = collections.create("Technical", "")
+    hr = collections.create("HR", "")
+    collections.add_documents(tech.id, [env.ids["api.md"], env.ids["devices.md"]])
+    collections.add_documents(hr.id, [env.ids["hr.md"]])
+    for mode in ("semantic", "keyword", "hybrid"):
+        result = await env.service.search(
+            "payment error 502 vacation", mode=mode, top_k=50, collection_ids=[tech.id]
+        )
+        assert {r.document_name for r in result.results} <= {"api.md", "devices.md"}, mode
+        assert result.results, mode
+    hr_only = await env.service.search(
+        "payment terminal error", mode="semantic", top_k=50, collection_ids=[hr.id]
+    )
+    assert {r.document_name for r in hr_only.results} == {"hr.md"}
+    both = await env.service.search("vacation payment", top_k=50, collection_ids=[tech.id, hr.id])
+    assert "terminal-guide.pdf" not in {r.document_name for r in both.results}
+    assert (await env.service.search("payment", collection_ids=[])).results == []
+    # A document disabled inside an allowed collection stays excluded.
+    env.repo.set_enabled([env.ids["hr.md"]], False)
+    assert (await env.service.search("vacation", collection_ids=[hr.id])).results == []
+
+
+async def test_small_collection_is_not_crowded_out(tmp_path: Path) -> None:
+    """Thousands of nearer chunks outside the collection must not hide its own chunks."""
+    environment = Env(tmp_path)
+    near = "Error 502 indicates a connection failure between the payment terminal and server."
+    for n in range(20):
+        environment.add(f"noise-{n}.md", [f"{near} Variant {n}-{i}." for i in range(10)])
+    target = environment.add("target.md", ["Gardening tips: water tomatoes in the morning."])
+    await environment.index()
+    collections = CollectionRepository(environment.db)
+    garden = collections.create("Garden", "")
+    collections.add_documents(garden.id, [target])
+    service = RetrievalService(
+        environment.db,
+        environment.store,
+        environment.provider,
+        RetrievalConfig(semantic_candidates=5),
+    )
+    result = await service.search(near, mode="semantic", collection_ids=[garden.id])
+    assert [r.document_name for r in result.results] == ["target.md"]
+    # Disabling most nearby documents leaves too few vector-table neighbours; the search
+    # falls back to comparing every enabled chunk and still fills its candidates.
+    environment.repo.set_enabled([environment.ids[f"noise-{n}" + ".md"] for n in range(19)], False)
+    unrestricted = await service.search(near, mode="semantic", top_k=10)
+    names = {r.document_name for r in unrestricted.results}
+    assert "noise-19.md" in names and not names & {f"noise-{n}.md" for n in range(19)}

@@ -1,7 +1,22 @@
 import { createSseParser } from '../lib/sse'
 import type {
+  AdminOverview,
   ApiErrorBody,
+  Assistant,
   AssistantConfig,
+  AssistantInput,
+  BackupInfo,
+  BackupList,
+  BackupOperation,
+  BackupVerification,
+  BulkRequest,
+  BulkResult,
+  Collection,
+  CollectionInput,
+  Diagnostics,
+  DocumentUpdate,
+  JobsOverview,
+  RepairAction,
   BusinessProfile,
   ChatStreamEvent,
   ChatTurnRequest,
@@ -106,9 +121,20 @@ export function saveAssistantConfig(config: AssistantConfig): Promise<AssistantC
   return putJson('/assistant', config)
 }
 
+function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return requestJson<T>(path, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
 export interface DocumentQuery {
   q?: string
   status?: DocumentStatus
+  enabled?: boolean
+  // A collection id, or "none" for documents in no collection.
+  collection?: string
   offset?: number
   limit?: number
 }
@@ -286,4 +312,144 @@ export async function streamChat(
     if (signal.aborted) throw err
     throw new ApiError('connection_lost', 'The connection to the server was lost.', true)
   }
+}
+
+// Phase 6 administration
+
+export function updateDocument(id: string, update: DocumentUpdate): Promise<DocumentInfo> {
+  return sendJson('PATCH', `/documents/${encodeURIComponent(id)}`, update)
+}
+
+export function cancelDocument(id: string): Promise<DocumentInfo> {
+  return requestJson<DocumentInfo>(`/documents/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+}
+
+export function bulkDocuments(request: BulkRequest): Promise<BulkResult> {
+  return sendJson('POST', '/documents/bulk', request)
+}
+
+/** Upload a newer version of a document (same id, collections and enabled flag). */
+export function replaceDocument(id: string, file: File): Promise<DocumentInfo> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  return requestJson<DocumentInfo>(`/documents/${encodeURIComponent(id)}/replace`, { method: 'POST', body: form })
+}
+
+export async function listCollections(signal?: AbortSignal): Promise<Collection[]> {
+  return (await requestJson<{ items: Collection[] }>('/collections', { signal })).items
+}
+
+export function createCollection(input: CollectionInput): Promise<Collection> {
+  return sendJson('POST', '/collections', input)
+}
+
+export function updateCollection(id: string, input: CollectionInput): Promise<Collection> {
+  return sendJson('PUT', `/collections/${encodeURIComponent(id)}`, input)
+}
+
+export function deleteCollection(id: string): Promise<void> {
+  return requestNoContent(`/collections/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export async function listAssistants(signal?: AbortSignal): Promise<Assistant[]> {
+  return (await requestJson<{ items: Assistant[] }>('/assistants', { signal })).items
+}
+
+export function createAssistant(input: AssistantInput): Promise<Assistant> {
+  return sendJson('POST', '/assistants', input)
+}
+
+export function updateAssistant(id: number, input: AssistantInput): Promise<Assistant> {
+  return sendJson('PUT', `/assistants/${id}`, input)
+}
+
+export function deleteAssistant(id: number): Promise<void> {
+  return requestNoContent(`/assistants/${id}`, { method: 'DELETE' })
+}
+
+export function makeDefaultAssistant(id: number): Promise<Assistant> {
+  return sendJson('POST', `/assistants/${id}/default`)
+}
+
+export function getJobs(signal?: AbortSignal): Promise<JobsOverview> {
+  return requestJson<JobsOverview>('/jobs', { signal })
+}
+
+export function pauseProcessing(): Promise<JobsOverview> {
+  return sendJson('POST', '/jobs/pause')
+}
+
+export function resumeProcessing(): Promise<JobsOverview> {
+  return sendJson('POST', '/jobs/resume')
+}
+
+export function retryFailedJobs(): Promise<{ extraction: number; indexing: number }> {
+  return sendJson('POST', '/jobs/retry-failed')
+}
+
+export function cancelQueuedJobs(): Promise<{ cancelled: number }> {
+  return sendJson('POST', '/jobs/cancel-queued')
+}
+
+export function getAdminOverview(signal?: AbortSignal): Promise<AdminOverview> {
+  return requestJson<AdminOverview>('/admin/overview', { signal })
+}
+
+export function getDiagnostics(signal?: AbortSignal): Promise<Diagnostics> {
+  return requestJson<Diagnostics>('/system/diagnostics', { signal })
+}
+
+export function runSystemChecks(): Promise<Diagnostics> {
+  return sendJson('POST', '/system/checks')
+}
+
+export function repairSystem(action: RepairAction): Promise<{ action: RepairAction; count: number }> {
+  return sendJson('POST', '/system/repair', { action })
+}
+
+export function listBackups(signal?: AbortSignal): Promise<BackupList> {
+  return requestJson<BackupList>('/backups', { signal })
+}
+
+export function getBackupOperation(signal?: AbortSignal): Promise<BackupOperation> {
+  return requestJson<BackupOperation>('/backups/status', { signal })
+}
+
+export function createBackup(includeConversations: boolean): Promise<BackupOperation> {
+  return sendJson('POST', '/backups', { include_conversations: includeConversations })
+}
+
+export function verifyBackup(name: string): Promise<BackupVerification> {
+  return sendJson('POST', `/backups/${encodeURIComponent(name)}/verify`)
+}
+
+export function restoreBackup(name: string): Promise<BackupOperation> {
+  return sendJson('POST', `/backups/${encodeURIComponent(name)}/restore`, { confirm: true })
+}
+
+export function deleteBackup(name: string): Promise<void> {
+  return requestNoContent(`/backups/${encodeURIComponent(name)}`, { method: 'DELETE' })
+}
+
+export function backupDownloadUrl(name: string): string {
+  return `${API_BASE}/backups/${encodeURIComponent(name)}/download`
+}
+
+/** Upload a backup file (raw body) with progress, for restoring it. */
+export function uploadBackup(file: File, onProgress: (fraction: number) => void): Promise<BackupInfo> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE}/backups/upload`)
+    xhr.responseType = 'json'
+    xhr.setRequestHeader('Content-Type', 'application/zip')
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total)
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as BackupInfo)
+      else reject(fromErrorBody(xhr.status, xhr.response))
+    }
+    xhr.onerror = () => reject(new ApiError('network_error', 'Could not reach the LocalMind server.', true))
+    xhr.send(file)
+  })
 }

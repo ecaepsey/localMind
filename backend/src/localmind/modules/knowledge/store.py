@@ -12,7 +12,7 @@ from array import array
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 
-from localmind.db import Database
+from localmind.db import Database, DatabaseError
 from localmind.modules.knowledge.models import (
     DocumentProgress,
     EmbeddingIndex,
@@ -238,6 +238,40 @@ class IndexStore:
             ).fetchall()
             conn.executemany(f"INSERT INTO {table} (rowid, embedding) VALUES (?, ?)", rows)
         return len(rows)
+
+    def vector_row_count(self, index: EmbeddingIndex) -> int | None:
+        """Rows in `vec_<id>`; None if the table is missing or vector search is unavailable."""
+        try:
+            with self.db.transaction(vector=True) as conn:
+                return int(
+                    conn.execute(f"SELECT COUNT(*) FROM {vector_table(index.id)}").fetchone()[0]
+                )
+        except (DatabaseError, sqlite3.Error):
+            return None
+
+    def keyword_index_gaps(self) -> tuple[int, int]:
+        """(chunks missing from the keyword index, keyword rows without a chunk)."""
+        with self.db.transaction() as conn:
+            missing = conn.execute(
+                "SELECT COUNT(*) FROM document_chunks c "
+                "WHERE NOT EXISTS (SELECT 1 FROM chunk_search s WHERE s.rowid = c.id)"
+            ).fetchone()[0]
+            extra = conn.execute(
+                "SELECT COUNT(*) FROM chunk_search s "
+                "WHERE NOT EXISTS (SELECT 1 FROM document_chunks c WHERE c.id = s.rowid)"
+            ).fetchone()[0]
+        return int(missing), int(extra)
+
+    def rebuild_keyword_index(self) -> int:
+        """Rebuild the keyword index from the chunks (same content as the triggers write)."""
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM chunk_search")
+            conn.execute(
+                "INSERT INTO chunk_search (rowid, content, section) "
+                "SELECT id, content, (SELECT COALESCE(group_concat(value, ' / '), '') "
+                "FROM json_each(section_path)) FROM document_chunks"
+            )
+            return int(conn.execute("SELECT COUNT(*) FROM chunk_search").fetchone()[0])
 
     # Failures
 

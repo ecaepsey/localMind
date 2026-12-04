@@ -33,20 +33,28 @@ class ConversationRepository:
 
     # Conversations
 
-    def create(self, first_message: str) -> Conversation:
+    def create(self, first_message: str, assistant_id: int | None = None) -> Conversation:
         now = _now()
-        conversation = Conversation(uuid.uuid4().hex, _title(first_message), now, now)
+        conversation = Conversation(uuid.uuid4().hex, _title(first_message), now, now, assistant_id)
         with self.db.transaction() as conn:
             conn.execute(
-                "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (conversation.id, conversation.title, now.isoformat(), now.isoformat()),
+                "INSERT INTO conversations (id, title, created_at, updated_at, assistant_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    conversation.id,
+                    conversation.title,
+                    now.isoformat(),
+                    now.isoformat(),
+                    assistant_id,
+                ),
             )
         return conversation
 
     def get(self, conversation_id: str) -> Conversation | None:
         with self.db.transaction() as conn:
             row = conn.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations WHERE id = ?",
+                "SELECT id, title, created_at, updated_at, assistant_id FROM conversations "
+                "WHERE id = ?",
                 (conversation_id,),
             ).fetchone()
         return _conversation(row) if row else None
@@ -57,7 +65,7 @@ class ConversationRepository:
         with self.db.transaction() as conn:
             total = conn.execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
             rows = conn.execute(
-                "SELECT id, title, created_at, updated_at FROM conversations "
+                "SELECT id, title, created_at, updated_at, assistant_id FROM conversations "
                 "ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
                 (limit, offset),
             ).fetchall()
@@ -276,6 +284,7 @@ def _conversation(row: sqlite3.Row) -> Conversation:
         title=row["title"],
         created_at=datetime.fromisoformat(row["created_at"]),
         updated_at=datetime.fromisoformat(row["updated_at"]),
+        assistant_id=row["assistant_id"],
     )
 
 

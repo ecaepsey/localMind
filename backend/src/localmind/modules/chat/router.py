@@ -25,6 +25,7 @@ async def chat_stream(
             client_message_id=request.client_message_id,
             message=request.message,
             model=request.model,
+            assistant_id=request.assistant_id,
         )
     except BaseException:
         activity.end()

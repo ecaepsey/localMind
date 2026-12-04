@@ -47,6 +47,8 @@ class Settings(BaseSettings):
     # Documents processed at the same time, and the time allowed for one document.
     processing_concurrency: int = Field(default=1, ge=1, le=8)
     processing_timeout_seconds: float = Field(default=300.0, gt=0)
+    # Largest backup file accepted for restoring (Phase 6).
+    backup_max_upload_gb: int = Field(default=100, ge=1)
 
     # Embeddings and search (Phase 4). The embedding model runs in the same Ollama instance.
     embedding_model: str = "bge-m3"

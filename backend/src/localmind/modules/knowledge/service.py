@@ -85,9 +85,16 @@ class KnowledgeService:
         self.indexer.notify()
 
     async def search(
-        self, query: str, top_k: int, mode: SearchMode, document_ids: list[str] | None
+        self,
+        query: str,
+        top_k: int,
+        mode: SearchMode,
+        document_ids: list[str] | None,
+        collection_ids: list[str] | None = None,
     ) -> RetrievalResult:
-        return await self.retrieval.search(query, top_k, mode, document_ids)
+        return await self.retrieval.search(
+            query, top_k, mode, document_ids, collection_ids=collection_ids
+        )
 
     async def model_status(self) -> ModelStatus:
         """The configured model as the runtime sees it now."""

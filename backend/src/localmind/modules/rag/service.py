@@ -20,6 +20,7 @@ from typing import Any
 from localmind.core.errors import AppError, provider_error_to_app_error
 from localmind.db import Database
 from localmind.modules.assistant.models import (
+    Assistant,
     AssistantConfiguration,
     BusinessProfile,
     KnowledgeSettings,
@@ -87,6 +88,9 @@ class PreparedTurn:
     knowledge: KnowledgeSettings
     history: list[ChatMessage]
     previous_questions: list[str]
+    # Collections the assistant may retrieve from; None means every enabled document.
+    collection_ids: tuple[str, ...] | None = None
+    assistant_id: int | None = None
     diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
@@ -115,18 +119,34 @@ class RAGService:
         client_message_id: str,
         message: str,
         model: str | None,
+        assistant_id: int | None = None,
     ) -> PreparedTurn:
         return await asyncio.to_thread(
-            self._prepare, conversation_id, client_message_id, message, model
+            self._prepare, conversation_id, client_message_id, message, model, assistant_id
         )
 
     def _prepare(
-        self, conversation_id: str | None, client_message_id: str, message: str, model: str | None
+        self,
+        conversation_id: str | None,
+        client_message_id: str,
+        message: str,
+        model: str | None,
+        assistant_id: int | None,
     ) -> PreparedTurn:
         conversations = ConversationRepository(self.db)
         config = ConfigRepository(self.db)
-        profile, assistant = config.get_business_profile(), config.get_assistant()
-        knowledge = config.get_knowledge_settings()
+        existing = None
+        if conversation_id is not None:
+            existing = conversations.get(conversation_id)
+            if existing is None:
+                raise AppError(
+                    "conversation_not_found", "The conversation does not exist.", status_code=404
+                )
+        selected = _select_assistant(config, existing.assistant_id if existing else assistant_id)
+        if selected is None:
+            raise AppError("assistant_not_found", "The assistant does not exist.", status_code=404)
+        profile = config.get_business_profile()
+        assistant, knowledge = selected.configuration, selected.knowledge
         system = self.builder.system_prompt(
             profile,
             assistant,
@@ -140,11 +160,7 @@ class RAGService:
             question=message,
         )
         if conversation_id is None:
-            conversation_id = conversations.create(message).id
-        elif conversations.get(conversation_id) is None:
-            raise AppError(
-                "conversation_not_found", "The conversation does not exist.", status_code=404
-            )
+            conversation_id = conversations.create(message, selected.id).id
         user, created = conversations.add_user_message(conversation_id, message, client_message_id)
         if not created:
             reply = conversations.latest_reply(user.id)
@@ -169,6 +185,8 @@ class RAGService:
             knowledge=knowledge,
             history=history,
             previous_questions=previous_questions,
+            collection_ids=selected.collection_ids,
+            assistant_id=selected.id,
         )
 
     async def stream(self, turn: PreparedTurn) -> AsyncGenerator[RAGEvent, None]:
@@ -185,6 +203,7 @@ class RAGService:
                     "message_id": turn.reply_id,
                     "model": turn.model,
                     "knowledge_mode": turn.knowledge.mode,
+                    "assistant_id": turn.assistant_id,
                 },
             )
             sources: list[Source] = []
@@ -310,6 +329,7 @@ class RAGService:
                 top_k=max(MIN_CANDIDATES, knowledge.top_k * CANDIDATE_FACTOR),
                 mode=knowledge.retrieval_mode,
                 keyword_query=query.keyword[:limit],
+                collection_ids=turn.collection_ids,
             )
         except AppError as exc:
             status = "unavailable" if exc.code == "semantic_search_unavailable" else "failed"
@@ -478,3 +498,13 @@ def _citation_data(c: Any) -> dict[str, Any]:
 
 def _ms(started: float) -> float:
     return round((time.monotonic() - started) * 1000, 1)
+
+
+def _select_assistant(config: ConfigRepository, assistant_id: int | None) -> Assistant | None:
+    """The requested assistant (None if it does not exist), or the default one. A
+    conversation whose assistant was deleted has no assistant id and continues with the
+    default."""
+    if assistant_id is None:
+        # Stored on first use, so the conversation can refer to it.
+        return config.ensure_default_assistant()
+    return config.get_assistant_by_id(assistant_id)

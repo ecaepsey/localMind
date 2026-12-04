@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import shutil
+import time
 import uuid
 from collections.abc import Collection
 from pathlib import Path
@@ -21,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 INCOMING_DIR = ".incoming"
 _DOCUMENT_ID = re.compile(r"^[0-9a-f]{32}$")
+# Folders younger than this are never treated as left over (see `orphan_folders`).
+_ORPHAN_MIN_AGE_SECONDS = 600
 # Bytes kept from the start of an upload for content checks.
 HEAD_BYTES = 8192
 
@@ -95,6 +98,23 @@ class DocumentStorage:
         os.replace(incoming.path, self.root / relative)
         return relative
 
+    def store_replacement(self, incoming: IncomingFile, document_id: str, extension: str) -> str:
+        """Move a new version of a document's original next to the current one, under a new
+        name, so the current file stays valid until the database points at the new one."""
+        incoming.close()
+        directory = self._document_dir(document_id)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        relative = f"{document_id}/original-{uuid.uuid4().hex[:12]}{extension}"
+        os.replace(incoming.path, self.root / relative)
+        return relative
+
+    def delete_file(self, relative: str) -> None:
+        """Remove one stored file (a replaced version); failures are only logged."""
+        try:
+            self.path(relative).unlink(missing_ok=True)
+        except (OSError, ValueError) as exc:
+            logger.warning("Could not remove a replaced file: %s", type(exc).__name__)
+
     def path(self, relative: str) -> Path:
         path = (self.root / relative).resolve()
         if not path.is_relative_to(self.root.resolve()):
@@ -128,6 +148,42 @@ class DocumentStorage:
             if entry.is_dir() and _DOCUMENT_ID.match(entry.name) and entry.name not in known_ids:
                 removed += self.delete(entry.name)
         return removed
+
+    def orphan_folders(self, known_ids: Collection[str]) -> list[str]:
+        """Folders of documents that no longer exist in the database. Recently changed
+        folders are skipped: an upload creates its folder just before its database row."""
+        if not self.root.is_dir():
+            return []
+        cutoff = time.time() - _ORPHAN_MIN_AGE_SECONDS
+        found = []
+        for entry in self.root.iterdir():
+            if not (entry.is_dir() and _DOCUMENT_ID.match(entry.name)):
+                continue
+            if entry.name in known_ids:
+                continue
+            try:
+                if entry.stat().st_mtime > cutoff:
+                    continue
+            except OSError:
+                continue
+            found.append(entry.name)
+        return sorted(found)
+
+    def remove_orphans(self, known_ids: Collection[str]) -> int:
+        """Remove folders of deleted documents. Unlike `sweep`, uploads in progress are left
+        alone, so this is safe while the application runs."""
+        return sum(self.delete(name) for name in self.orphan_folders(known_ids))
+
+    def size_bytes(self) -> int:
+        total = 0
+        if self.root.is_dir():
+            for path in self.root.rglob("*"):
+                try:
+                    if path.is_file():
+                        total += path.stat().st_size
+                except OSError:
+                    continue
+        return total
 
     def _document_dir(self, document_id: str) -> Path:
         if not _DOCUMENT_ID.match(document_id):

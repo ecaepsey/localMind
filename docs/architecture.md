@@ -29,6 +29,11 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | `modules/rag/` | Answers from documents (ADR 0008): `query.py` (search query, follow-ups), `context.py` (evidence selection, source ids, safe serialization), `budget.py` (token budget), `prompt.py` (knowledge instructions per mode), `citations.py` (citation processing and validation), `service.py` (orchestration and streaming events). |
 | `modules/chat/` | Request schemas, `PromptBuilder` (system message layout, context trimming), `ChatService`, SSE encoding, router. |
 | `modules/system/` | `/health` and `/models`. |
+| `modules/collections/` | Collections and document membership (Phase 6, ADR 0009). |
+| `modules/jobs/` | `ProcessingControl` (pause/resume, kept in `app_state`) and the jobs overview over extraction and indexing; no job table of its own. |
+| `modules/admin/` | Dashboard overview, diagnostics (runtime, models, `psutil` resources, storage, database and index checks) and repairs. Reads other modules' state only. |
+| `modules/backup/` | Backup archive format and validation (`archive.py`), the data swap with rollback and crash recovery (`swap.py`), and the background backup/restore service. |
+| `core/maintenance.py` | Maintenance mode during a restore: API requests are refused (503 `maintenance`) except the restore status and `/health`. |
 
 The dependency direction is router → service → `AIProvider` protocol. Concrete providers are only constructed in `main.py`.
 
@@ -79,8 +84,25 @@ search: query → embed with the active index's model → vec_<index> k-NN ─�
 ```
 
 - Indexing status (`waiting_for_model`, `queued`, `indexing`, `indexed`, `failed`, `stale`) is computed from the data; only failures are stored.
+- Every search keeps only enabled documents and, for an assistant limited to collections, only their members (`keyword.document_scope`, used by both the keyword and the semantic query). A restricted semantic search compares the query with every in-scope embedding instead of filtering the vector table's nearest neighbours, so a small collection is never crowded out (ADR 0009).
 - `GET /knowledge/status`, `POST /knowledge/search`, `GET /knowledge/indexing`, `POST /knowledge/reindex`, `POST /documents/{id}/reindex`, `GET /embeddings/model`, `POST /embeddings/model/download`.
 - Retrieved text is untrusted document content. Phase 5 passes it to the model only inside sanitized source tags, under instructions to treat it as data; the application grants the model no capabilities, so injected instructions cannot act beyond the answer text.
+
+### Administration (Phase 6)
+
+- Collections: `GET`/`POST /collections`, `PUT`/`DELETE /collections/{id}`. Documents: `PATCH /documents/{id}` (filename, enabled, collection ids; renaming never reprocesses), `POST /documents/{id}/replace`, `POST /documents/{id}/cancel`, `POST /documents/bulk`; the list filters by `enabled` and `collection` (an id or `none`).
+- Assistants: `GET`/`POST /assistants`, `GET`/`PUT`/`DELETE /assistants/{id}`, `POST /assistants/{id}/default`. `/assistant` and `/assistant/knowledge` edit the default assistant. A conversation stores its assistant; `POST /chat/stream` takes `assistant_id` for a new conversation.
+- Processing: `GET /jobs`, `POST /jobs/pause|resume|retry-failed|cancel-queued`.
+- Health: `GET /admin/overview`, `GET /system/diagnostics`, `POST /system/checks` (adds `PRAGMA quick_check`), `POST /system/repair`.
+- Backups: `GET`/`POST /backups`, `GET /backups/status`, `POST /backups/upload` (raw body), `GET /backups/{name}/download`, `POST /backups/{name}/verify|restore`, `DELETE /backups/{name}`.
+
+```
+backup:  SQLite online backup → snapshot (optionally without conversations, VACUUMed)
+         + original files (file changes refused meanwhile) → ZIP with manifest + SHA-256
+restore: verify archive → back up current data → extract next to live data → integrity
+         check + migrate → maintenance mode → stop workers → rename swap (state file)
+         → reopen and start workers → delete previous data; any failure renames back
+```
 
 ### Error envelope
 
@@ -98,11 +120,12 @@ An optional `details` object carries machine-readable context, for example the e
 | `lib/sse.ts` | Incremental SSE parser (`EventSource` cannot POST). |
 | `features/chat/` | Reducer-based chat state, `useChat` hook (streaming, stop, retry), UI components. |
 | `features/documents/` | Knowledge Base page (`/knowledge`: drag-and-drop uploads over XHR with progress, counters, search, paginated table, auto-refresh while processing) and document page (`/knowledge/{id}`: facts, errors, retry/reprocess/delete, text preview, technical details with chunks). |
-| `features/settings/` | Settings page: business profile and assistant forms, client-side limits that mirror the backend, unsaved-changes guard. |
+| `features/settings/` | Company profile page, the shared assistant and knowledge form fields (`fields.tsx`, also used by the Assistants page), client-side limits that mirror the backend, unsaved-changes guard. |
+| `features/admin/` | Administration section (`/admin…`): layout with side menu, Overview, Collections, Assistants, Processing, System health and Backup pages; shared pieces (`ui.tsx`, `hooks.ts`, `useConfirm.tsx` in-app confirmation dialog, `paths.ts`). |
 | `i18n/` | UI translations (Russian default, English), `I18nProvider` and `useI18n`, with the choice stored in `localStorage`. API errors are translated by their stable `code`. English shows the server's message, which can be more specific. |
 | `features/knowledge/` | Search-model card (install with progress), search readiness labels, and the `/knowledge/search` page (results with sources, advanced mode and diagnostics). |
 | `features/chat/` (Phase 5) | Server-backed conversations (`/c/{id}`), conversation list, knowledge badge, retrieval progress, clickable citations, source list and preview. |
-| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/c/{id}`, `/settings`, `/knowledge`, `/knowledge/search`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
+| `lib/navigation.ts` | Minimal `pushState` routing (`/`, `/c/{id}`, `/admin`, `/admin/{section}`, `/settings`, `/knowledge`, `/knowledge/search`, `/knowledge/{id}`). The backend serves `index.html` for any non-API path. |
 | `components/StatusBadge.tsx` | Polls `/health` and shows runtime and model status. |
 
 Model output is rendered as Markdown with raw HTML disabled.
@@ -115,7 +138,8 @@ Model output is rendered as Markdown with raw HTML disabled.
 - Message content, document text and search queries are never logged; logs carry IDs, sizes, counts, modes, durations and error codes only.
 - Embeddings are created by the local Ollama and stored only in the local database; there are no external embedding or vector services.
 - Uploaded files are untrusted: never executed, parsed in a time-limited child process, stored under generated names with owner-only permissions, and never sent anywhere.
-- There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase.
+- There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase. Administration (including backup download and restore) has the same protection as the rest of the API. Collections limit what an assistant searches; they are not access control.
+- Backup archives are untrusted when restored: only expected member names (no absolute paths, `..`, links or encryption), checksums from the manifest, declared sizes checked against free disk space, `integrity_check`, and extraction to paths built from validated names, never `extractall`. Backups are not encrypted.
 - `SameOriginMiddleware` rejects any `POST`/`PUT`/`PATCH`/`DELETE` to `/api/` whose `Origin` header does not match the `Host` (403 `cross_origin_request`). This matters because a multipart upload or a body-less `POST` needs no CORS preflight. Requests without `Origin` (curl, local scripts) are allowed. The Vite dev proxy rewrites `Origin` to the backend's.
 
 ## Installation-driven decisions
