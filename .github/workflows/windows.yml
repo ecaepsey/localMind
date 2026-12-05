@@ -34,8 +34,12 @@ jobs:
           uv sync --frozen
           uv run --no-sync ruff check src tests evaluation
           if ($LASTEXITCODE) { exit 1 }
-          uv run --no-sync mypy src tests
-          if ($LASTEXITCODE) { exit 1 }
+          uv run --no-sync mypy src tests 2>&1 | Tee-Object -FilePath mypy.txt
+          if ($LASTEXITCODE) {
+            Select-String -Path mypy.txt -Pattern ': error: ' | Select-Object -First 20 |
+              ForEach-Object { "::error title=mypy::$($_.Line)" }
+            exit 1
+          }
           uv run --no-sync pytest -q -rfE --tb=line 2>&1 | Tee-Object -FilePath pytest.txt
           if ($LASTEXITCODE) {
             # Failing tests as annotations (readable on the run page without the logs).
@@ -112,7 +116,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force ci-logs | Out-Null
-          Copy-Item install.log ci-logs -ErrorAction SilentlyContinue
+          Copy-Item *.log ci-logs -ErrorAction SilentlyContinue
           Copy-Item "$env:LOCALAPPDATA\LocalMind\logs\*" ci-logs -ErrorAction SilentlyContinue
           exit 0
       - name: Upload logs

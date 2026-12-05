@@ -7,7 +7,9 @@
 ;
 ; Command-line options (besides Inno's /SILENT, /VERYSILENT, /SUPPRESSMSGBOXES):
 ;   /RESTART=1     start LocalMind after a silent install (used by in-app updates)
-;   /DELETEDATA=1  with a silent uninstall: also delete the customer data
+;   /DELETEDATA=1  with a silent uninstall: also delete the customer data (the environment
+;                  variable LOCALMIND_DELETE_DATA=1 does the same; it also reaches the
+;                  uninstaller's temporary second-phase copy)
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -143,10 +145,14 @@ begin
   if not DirExists(Data) then
     exit;
   if UninstallSilent then
-    Delete := ExpandConstant('{param:DELETEDATA|0}') = '1'
+    Delete := (ExpandConstant('{param:DELETEDATA|0}') = '1') or (GetEnv('LOCALMIND_DELETE_DATA') = '1')
   else
     Delete := MsgBox(FmtMessage(CustomMessage('DeleteData'), [Data]), mbConfirmation,
       MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  Log(Format('Delete customer data: %d (silent: %d)', [Ord(Delete), Ord(UninstallSilent)]));
   if Delete then
-    DelTree(Data, True, True, True);
+    if DelTree(Data, True, True, True) then
+      Log('Customer data deleted')
+    else
+      Log('Some customer data could not be deleted');
 end;

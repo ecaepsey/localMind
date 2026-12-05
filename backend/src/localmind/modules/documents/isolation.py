@@ -11,12 +11,21 @@ import multiprocessing
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from pathlib import Path
+from typing import Any, Protocol
 
 from localmind.modules.documents.chunking import ChunkingConfig
 from localmind.modules.documents.formats import DocumentFormat
 from localmind.modules.documents.pipeline import ProcessedFile, ProcessingFailure, process_file
 
 _CONTEXT = multiprocessing.get_context("spawn")
+
+
+class _Receiver(Protocol):
+    """The receiving end of a pipe (Connection on POSIX, PipeConnection on Windows)."""
+
+    def poll(self, timeout: float | None = ...) -> bool: ...
+
+    def recv(self) -> Any: ...
 
 
 async def run_isolated(
@@ -56,7 +65,7 @@ def _child(
 
 
 def _wait(
-    receiver: Connection, process: BaseProcess, timeout: float
+    receiver: _Receiver, process: BaseProcess, timeout: float
 ) -> ProcessedFile | ProcessingFailure:
     if not receiver.poll(timeout):
         process.kill()

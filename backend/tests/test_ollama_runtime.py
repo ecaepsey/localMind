@@ -5,7 +5,6 @@ import hashlib
 import io
 import os
 import platform
-import signal
 import sys
 import threading
 import zipfile
@@ -66,7 +65,7 @@ async def test_private_runtime_is_started_restarted_and_stopped(tmp_path: Path) 
         await until(lambda: runtime.status().state == "running")
         first = runtime._process
         assert first is not None
-        os.kill(first.pid, signal.SIGKILL)  # an unexpected crash
+        os.kill(first.pid, 9)  # SIGKILL: an unexpected crash
         await until(lambda: runtime._process not in (None, first))
         await until(lambda: runtime.status().state == "running")
         second = runtime._process

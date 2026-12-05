@@ -250,10 +250,13 @@ def stage_uninstall(delete: bool) -> None:
     uninstaller = APP_DIR / "unins000.exe"
     if not uninstaller.exists():
         fail("uninstaller missing")
-    args = [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    log_file = Path.cwd() / ("uninstall-delete.log" if delete else "uninstall.log")
+    args = [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/LOG={log_file}"]
+    env = dict(os.environ)
     if delete:
         args.append("/DELETEDATA=1")
-    subprocess.run(args, timeout=600, check=False)  # noqa: S603
+        env["LOCALMIND_DELETE_DATA"] = "1"
+    subprocess.run(args, timeout=600, check=False, env=env)  # noqa: S603
     wait(lambda: not EXE.exists(), 120, "program files to be removed")
     # unins000.exe hands over to a temporary copy of itself (_iu*.tmp) and returns at once;
     # the data is deleted at the very end, so wait for that copy to finish.
@@ -272,8 +275,10 @@ def stage_uninstall(delete: bool) -> None:
     kept = (DATA / "localmind.db").exists()
     log(f"Uninstalled; data kept: {kept}")
     if kept == delete:
-        fail("customer data was deleted although it should be kept" if not delete
-             else "customer data was kept although deletion was requested")
+        lines = log_file.read_text(errors="replace").splitlines() if log_file.exists() else []
+        tail = " | ".join(lines[-8:]) or "no uninstall log"
+        fail(("customer data was deleted although it should be kept" if not delete
+              else "customer data was kept although deletion was requested") + f" (uninstall log: {tail})")
 
 
 def stage_reinstall_keeps_data(installer: str) -> None:
