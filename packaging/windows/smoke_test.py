@@ -111,13 +111,6 @@ def resources(moment: str) -> None:
     )
 
 
-def uninstaller_running() -> bool:
-    out = subprocess.run(
-        ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, check=False
-    ).stdout
-    return any(line.lower().startswith('"_iu') for line in out.splitlines())
-
-
 def start() -> None:
     # LOCALMIND_EMBEDDING_MODEL is set for the whole CI job (small model, also after upgrades).
     subprocess.Popen([str(EXE), "--background"], close_fds=True)  # noqa: S603
@@ -258,9 +251,10 @@ def stage_uninstall(delete: bool) -> None:
         env["LOCALMIND_DELETE_DATA"] = "1"
     subprocess.run(args, timeout=600, check=False, env=env)  # noqa: S603
     wait(lambda: not EXE.exists(), 120, "program files to be removed")
-    # unins000.exe hands over to a temporary copy of itself (_iu*.tmp) and returns at once;
-    # the data is deleted at the very end, so wait for that copy to finish.
-    wait(lambda: not uninstaller_running(), 180, "the uninstaller to finish")
+    # unins000.exe hands over to a temporary copy of itself and returns at once; the data is
+    # deleted at the very end. The installer script logs "Uninstall step 3" when it is done.
+    wait(lambda: log_file.exists() and "Uninstall step 3" in log_file.read_text(errors="replace"),
+         300, "the uninstaller to finish")
     wait(lambda: not processes("LocalMind.exe") and not processes("ollama.exe"), 60, "processes to exit")
     if (START_MENU / "LocalMind.lnk").exists():
         fail("Start Menu shortcut left behind")
