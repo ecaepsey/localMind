@@ -276,7 +276,7 @@ def stage_uninstall(delete: bool) -> None:
     log(f"Uninstalled; data kept: {kept}")
     if kept == delete:
         lines = log_file.read_text(errors="replace").splitlines() if log_file.exists() else []
-        relevant = [ln for ln in lines if "customer data" in ln.lower() or "localmind\\localmind" in ln.lower()]
+        relevant = [ln for ln in lines if "customer data" in ln.lower() or "uninstall step" in ln.lower()]
         tail = " | ".join((relevant or lines)[-10:]) or "no uninstall log"
         fail(("customer data was deleted although it should be kept" if not delete
               else "customer data was kept although deletion was requested") + f" (uninstall log: {tail})")

@@ -152,9 +152,11 @@ var
   Data: String;
   Delete: Boolean;
 begin
+  Log(Format('Uninstall step %d', [Ord(CurUninstallStep)]));
   if CurUninstallStep <> usPostUninstall then
     exit;
   Data := ExpandConstant('{#DataDir}');
+  Log(Format('Customer data folder %s exists: %d', [Data, Ord(DirExists(Data))]));
   if not DirExists(Data) then
     exit;
   if UninstallSilent then
