@@ -135,7 +135,7 @@ begin
 end;
 
 { True if the uninstaller was asked to delete the data: /DELETEDATA=1 on its command line or
-  LOCALMIND_DELETE_DATA=1 in the environment ({param:} constants are avoided in the
+  LOCALMIND_DELETE_DATA=1 in the environment (param constants are avoided in the
   uninstaller, which runs as a temporary second-phase copy). }
 function DeleteDataRequested: Boolean;
 var
