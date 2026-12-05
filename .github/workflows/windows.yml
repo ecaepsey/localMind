@@ -29,11 +29,20 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Backend tests
         working-directory: backend
+        shell: pwsh
         run: |
           uv sync --frozen
           uv run --no-sync ruff check src tests evaluation
+          if ($LASTEXITCODE) { exit 1 }
           uv run --no-sync mypy src tests
-          uv run --no-sync pytest -q
+          if ($LASTEXITCODE) { exit 1 }
+          uv run --no-sync pytest -q -rfE --tb=line 2>&1 | Tee-Object -FilePath pytest.txt
+          if ($LASTEXITCODE) {
+            # Failing tests as annotations (readable on the run page without the logs).
+            Select-String -Path pytest.txt -Pattern '^(FAILED|ERROR) |^[A-Za-z]:\\.+:\d+: ' |
+              Select-Object -First 40 | ForEach-Object { "::error title=pytest::$($_.Line)" }
+            exit 1
+          }
       - name: Frontend tests
         working-directory: frontend
         run: |
@@ -98,12 +107,18 @@ jobs:
         run: python packaging/windows/smoke_test.py reinstall-keeps-data dist/LocalMind-Setup-0.1.1.exe
       - name: Uninstall, deleting the data
         run: python packaging/windows/smoke_test.py uninstall --delete-data
-      - name: Logs
+      - name: Collect logs
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          Copy-Item install.log ci-logs -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\LocalMind\logs\*" ci-logs -ErrorAction SilentlyContinue
+          exit 0
+      - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: logs
-          path: |
-            install.log
-            ~/AppData/Local/LocalMind/logs/
+          path: ci-logs/
           if-no-files-found: ignore

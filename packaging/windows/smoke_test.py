@@ -41,6 +41,8 @@ def log(message: str) -> None:
 
 def fail(message: str) -> None:
     log(f"FAILED: {message}")
+    # Shown as an annotation on the workflow run (readable without opening the logs).
+    print(f"::error title=Installed-app test::{message}", flush=True)
     for name in ("launcher.log", "localmind.log", "ollama.log"):
         path = DATA / "logs" / name
         if path.exists():
@@ -107,6 +109,13 @@ def resources(moment: str) -> None:
         f"Resources {moment}: {', '.join(memory) or 'no processes'}; "
         f"program files {size(APP_DIR) / 2**20:.0f} MB, data {size(DATA) / 2**20:.0f} MB"
     )
+
+
+def uninstaller_running() -> bool:
+    out = subprocess.run(
+        ["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, check=False
+    ).stdout
+    return any(line.lower().startswith('"_iu') for line in out.splitlines())
 
 
 def start() -> None:
@@ -246,6 +255,9 @@ def stage_uninstall(delete: bool) -> None:
         args.append("/DELETEDATA=1")
     subprocess.run(args, timeout=600, check=False)  # noqa: S603
     wait(lambda: not EXE.exists(), 120, "program files to be removed")
+    # unins000.exe hands over to a temporary copy of itself (_iu*.tmp) and returns at once;
+    # the data is deleted at the very end, so wait for that copy to finish.
+    wait(lambda: not uninstaller_running(), 180, "the uninstaller to finish")
     wait(lambda: not processes("LocalMind.exe") and not processes("ollama.exe"), 60, "processes to exit")
     if (START_MENU / "LocalMind.lnk").exists():
         fail("Start Menu shortcut left behind")
