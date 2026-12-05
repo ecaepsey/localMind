@@ -67,13 +67,14 @@ def _child(
 def _wait(
     receiver: _Receiver, process: BaseProcess, timeout: float
 ) -> ProcessedFile | ProcessingFailure:
-    if not receiver.poll(timeout):
-        process.kill()
-        return ProcessingFailure(
-            "processing_timeout",
-            f"Processing took longer than {timeout:.0f} seconds and was stopped.",
-        )
     try:
+        # On Windows, waiting on a pipe whose writer died raises BrokenPipeError.
+        if not receiver.poll(timeout):
+            process.kill()
+            return ProcessingFailure(
+                "processing_timeout",
+                f"Processing took longer than {timeout:.0f} seconds and was stopped.",
+            )
         result: ProcessedFile | ProcessingFailure = receiver.recv()
     except (EOFError, OSError):
         # The child ended without a result: it crashed or was killed.

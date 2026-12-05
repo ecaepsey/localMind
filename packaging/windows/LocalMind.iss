@@ -134,6 +134,19 @@ begin
   end;
 end;
 
+{ True if the uninstaller was asked to delete the data: /DELETEDATA=1 on its command line or
+  LOCALMIND_DELETE_DATA=1 in the environment ({param:} constants are avoided in the
+  uninstaller, which runs as a temporary second-phase copy). }
+function DeleteDataRequested: Boolean;
+var
+  I: Integer;
+begin
+  Result := GetEnv('LOCALMIND_DELETE_DATA') = '1';
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), '/DELETEDATA=1') = 0 then
+      Result := True;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
@@ -145,7 +158,7 @@ begin
   if not DirExists(Data) then
     exit;
   if UninstallSilent then
-    Delete := (ExpandConstant('{param:DELETEDATA|0}') = '1') or (GetEnv('LOCALMIND_DELETE_DATA') = '1')
+    Delete := DeleteDataRequested
   else
     Delete := MsgBox(FmtMessage(CustomMessage('DeleteData'), [Data]), mbConfirmation,
       MB_YESNO or MB_DEFBUTTON2) = IDYES;

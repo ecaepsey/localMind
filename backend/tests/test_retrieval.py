@@ -280,7 +280,8 @@ async def test_invalid_queries(env: Env, query: str, top_k: int, code: str) -> N
 async def test_timings_are_reported(env: Env) -> None:
     result = await env.service.search("payment terminal")
     assert {"embedding_ms", "semantic_ms", "keyword_ms", "fusion_ms"} <= result.timings_ms.keys()
-    assert result.duration_ms > 0
+    # Windows' clock can measure a fast search as 0 ms.
+    assert result.duration_ms >= 0
 
 
 def test_keyword_scopes() -> None:
