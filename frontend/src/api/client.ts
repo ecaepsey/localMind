@@ -14,9 +14,14 @@ import type {
   Collection,
   CollectionInput,
   Diagnostics,
+  DesktopInfo,
   DocumentUpdate,
   JobsOverview,
   RepairAction,
+  SetupState,
+  SetupStatus,
+  SetupStep,
+  UpdateStatus,
   BusinessProfile,
   ChatStreamEvent,
   ChatTurnRequest,
@@ -452,4 +457,66 @@ export function uploadBackup(file: File, onProgress: (fraction: number) => void)
     xhr.onerror = () => reject(new ApiError('network_error', 'Could not reach the LocalMind server.', true))
     xhr.send(file)
   })
+}
+
+// Phase 7 setup wizard and desktop app
+
+export function getSetupState(signal?: AbortSignal): Promise<SetupState> {
+  return requestJson<SetupState>('/setup/state', { signal })
+}
+
+export function getSetupStatus(signal?: AbortSignal, refresh = false): Promise<SetupStatus> {
+  return requestJson<SetupStatus>(`/setup/status${refresh ? '?refresh=true' : ''}`, { signal })
+}
+
+export function chooseSetupModel(model: string): Promise<SetupStatus> {
+  return sendJson('POST', '/setup/model', { model })
+}
+
+export function prepareSetup(): Promise<SetupStatus> {
+  return sendJson('POST', '/setup/prepare')
+}
+
+export function cancelSetup(): Promise<SetupStatus> {
+  return sendJson('POST', '/setup/cancel')
+}
+
+export function saveSetupStep(step: SetupStep): Promise<void> {
+  return requestNoContent('/setup/step', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ step }),
+  })
+}
+
+export function completeSetup(): Promise<SetupStatus> {
+  return sendJson('POST', '/setup/complete')
+}
+
+export function getDesktopInfo(signal?: AbortSignal): Promise<DesktopInfo> {
+  return requestJson<DesktopInfo>('/system/desktop', { signal })
+}
+
+export function setAutostart(enabled: boolean): Promise<DesktopInfo> {
+  return sendJson('PUT', '/system/autostart', { enabled })
+}
+
+export function quitApp(): Promise<void> {
+  return requestNoContent('/system/shutdown', { method: 'POST' })
+}
+
+export function getUpdates(signal?: AbortSignal): Promise<UpdateStatus> {
+  return requestJson<UpdateStatus>('/updates', { signal })
+}
+
+export function checkForUpdates(): Promise<UpdateStatus> {
+  return sendJson('POST', '/updates/check')
+}
+
+export function downloadUpdate(): Promise<UpdateStatus> {
+  return sendJson('POST', '/updates/download')
+}
+
+export function installUpdate(): Promise<UpdateStatus> {
+  return sendJson('POST', '/updates/install', { confirm: true })
 }

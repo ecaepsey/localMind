@@ -1,8 +1,10 @@
 import { useEffect, type ReactNode } from 'react'
-import { getBusinessProfile, saveBusinessProfile } from '../../api/client'
+import { getBusinessProfile, getDesktopInfo, saveBusinessProfile, setAutostart } from '../../api/client'
 import type { BusinessProfile } from '../../api/types'
 import { useI18n } from '../../i18n/context'
+import { useAction, useLoad } from '../admin/hooks'
 import { ADMIN_PATHS } from '../admin/paths'
+import { ErrorNote } from '../admin/ui'
 import { TextField } from './fields'
 import { fromProfileDraft, toProfileDraft, validateProfile } from './form'
 import { LIMITS } from './limits'
@@ -89,6 +91,7 @@ export function SettingsPage({ onDirtyChange, onNavigate }: Props) {
           )}
         />
 
+        <DesktopSection />
         <section className="rounded-2xl border border-slate-200 bg-white p-5 text-sm dark:border-slate-800 dark:bg-slate-900">
           <h3 className="mb-2 font-semibold">{t('settings.assistantsMoved.title')}</h3>
           <p className="text-slate-600 dark:text-slate-300">{t('settings.assistantsMoved.body')}</p>
@@ -164,6 +167,38 @@ function Section<Draft extends object>({ title, form, fields }: SectionProps<Dra
           </div>
         </form>
       )}
+    </section>
+  )
+}
+
+/** Installed Windows app: start LocalMind when the user signs in. */
+function DesktopSection() {
+  const { t } = useI18n()
+  const desktop = useLoad(getDesktopInfo)
+  const action = useAction()
+  if (!desktop.data?.autostart_supported) return null
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 text-sm dark:border-slate-800 dark:bg-slate-900">
+      <h3 className="mb-3 font-semibold">{t('desktop.title')}</h3>
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={desktop.data.autostart_enabled}
+          disabled={action.busy !== null}
+          onChange={(e) =>
+            void action.run('autostart', async () => desktop.setData(await setAutostart(e.target.checked)))
+          }
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium">{t('desktop.autostart')}</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400">{t('desktop.autostartHint')}</span>
+        </span>
+      </label>
+      {action.error !== null && <ErrorNote error={action.error} />}
+      <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
+        {t('desktop.version', { version: desktop.data.version })}
+      </p>
     </section>
   )
 }

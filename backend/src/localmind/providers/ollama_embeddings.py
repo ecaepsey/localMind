@@ -65,6 +65,10 @@ class OllamaEmbeddingProvider:
             return ProviderHealth(available=False, detail=str(exc))
         return ProviderHealth(available=True, version=data.get("version"))
 
+    async def installed_models(self) -> list[str]:
+        data = await self._request("GET", "/api/tags")
+        return [str(item.get("name", "")) for item in data.get("models", []) if item.get("name")]
+
     async def get_model_info(self, model: str) -> EmbeddingModelInfo:
         data = await self._request("GET", "/api/tags")
         wanted = full_model_name(model)

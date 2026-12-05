@@ -175,6 +175,19 @@ class BackupService:
         self._task = asyncio.create_task(self._run_backup(include_conversations))
         return self.status
 
+    async def create_now(self, prefix: str) -> str:
+        """Back up everything (conversations included) and wait for it; used before updates."""
+        self._ensure_idle()
+        self._ensure_space(self.estimate_backup_bytes() + _DISK_MARGIN_BYTES)
+        self._begin("backup", "snapshot")
+        try:
+            name = await self._create(True, prefix)
+        except Exception as exc:
+            self._fail(exc)
+            raise
+        self._succeed(name)
+        return name
+
     async def _run_backup(self, include_conversations: bool) -> None:
         try:
             name = await self._create(include_conversations, "localmind-backup")
@@ -491,3 +504,21 @@ def _too_large(limit: int) -> AppError:
         "or free disk space).",
         status_code=413,
     )
+
+
+def restore_offline(archive: Path, database: Path, documents: Path, data_dir: Path) -> None:
+    """Restore a backup while LocalMind is not running (rolling back a failed update). The
+    database is left at the backup's version: the previous version reinstalled next opens it.
+    Raises ArchiveError and leaves the data untouched if the backup cannot be used."""
+    manifest = verify_archive(archive, max_schema_version=_schema_version())
+    p = swap.plan(data_dir, database, documents, uuid.uuid4().hex[:12])
+    try:
+        Path(p.staged_db).parent.mkdir(mode=0o700)
+        Path(p.staged_docs).mkdir(mode=0o700)
+        extract_archive(archive, manifest, Path(p.staged_db), Path(p.staged_docs))
+        check_database(Path(p.staged_db), manifest)
+        swap.swap_in(data_dir, p)
+    except BaseException:
+        swap.cleanup(data_dir, p)
+        raise
+    swap.finish(data_dir, p)

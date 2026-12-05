@@ -49,6 +49,10 @@ class EmbeddingProvider(Protocol):
 
     async def get_model_info(self, model: str) -> EmbeddingModelInfo: ...
 
+    async def installed_models(self) -> list[str]:
+        """Names of every model in the runtime (chat models too), e.g. "qwen3:1.7b"."""
+        ...
+
     def pull_model(self, model: str) -> AsyncIterator[PullProgress]:
         """Download the model, yielding progress until it is installed. Closing the
         iterator stops the download; the runtime keeps finished parts for a later retry."""

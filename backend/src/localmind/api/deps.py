@@ -16,6 +16,8 @@ from localmind.modules.documents.service import DocumentService
 from localmind.modules.jobs.service import JobsService
 from localmind.modules.knowledge.service import KnowledgeService
 from localmind.modules.rag.service import RAGService
+from localmind.modules.setup.service import SetupService
+from localmind.modules.updates.service import UpdateService
 from localmind.providers.base import AIProvider
 
 
@@ -138,3 +140,19 @@ def get_backup_service(request: Request) -> BackupService:
 
 
 BackupServiceDep = Annotated[BackupService, Depends(get_backup_service)]
+
+
+def get_setup_service(request: Request) -> SetupService:
+    service: SetupService = request.app.state.setup
+    return service
+
+
+SetupServiceDep = Annotated[SetupService, Depends(get_setup_service)]
+
+
+def get_update_service(request: Request) -> UpdateService:
+    service: UpdateService = request.app.state.updates
+    return service
+
+
+UpdateServiceDep = Annotated[UpdateService, Depends(get_update_service)]

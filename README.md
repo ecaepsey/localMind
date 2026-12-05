@@ -5,6 +5,10 @@ LocalMind is a self-hosted AI platform for businesses: a private AI assistant th
 > **Status:** Phase 5 (answers from documents with source citations) is implemented. See [docs/progress.md](docs/progress.md).
 > There is no installer yet. The steps below are for developers.
 
+## Installing (Windows)
+
+Customers install LocalMind with the Windows installer and a setup wizard: no Python, Node.js or terminal. See **[docs/INSTALL.md](docs/INSTALL.md)**. Building the installer and publishing updates: [packaging/README.md](packaging/README.md).
+
 ## Requirements (development)
 
 | Tool | Version | Install (macOS) |
@@ -97,4 +101,6 @@ cd backend && uv run python -m evaluation.benchmark_scope    # collection-limite
 - [Architecture](docs/architecture.md)
 - [Architecture decision records](docs/adr/)
 - [Dependency and model licenses](docs/licenses.md)
+- [Installation guide (customers)](docs/INSTALL.md)
+- [Packaging and releases](packaging/README.md)
 - [Development progress](docs/progress.md)

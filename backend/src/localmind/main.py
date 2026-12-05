@@ -33,10 +33,13 @@ from localmind.modules.knowledge.indexer import KnowledgeIndexer
 from localmind.modules.knowledge.retrieval import RetrievalConfig, RetrievalService
 from localmind.modules.knowledge.service import KnowledgeService
 from localmind.modules.knowledge.store import IndexStore
+from localmind.modules.setup.service import SetupService, apply_setup_choices
+from localmind.modules.updates.service import UpdateService
 from localmind.providers.base import AIProvider
 from localmind.providers.embeddings import EmbeddingProvider
 from localmind.providers.ollama import OllamaProvider
 from localmind.providers.ollama_embeddings import OllamaEmbeddingProvider
+from localmind.providers.ollama_runtime import OllamaRuntime
 
 BUNDLED_STATIC_DIR = Path(__file__).parent / "static"
 DATABASE_FILENAME = "localmind.db"
@@ -53,17 +56,26 @@ def create_app(
     """Build the application. `provider` and `embedding_provider` override the configured
     runtime (used by tests)."""
     settings = settings or get_settings()
+    # Installed app: an already running Ollama, or LocalMind's private one (ADR 0010).
+    runtime = OllamaRuntime(
+        settings.resolved_data_dir(),
+        settings.ollama_base_url,
+        settings.private_ollama_port,
+        managed=settings.managed_runtime,
+    )
+    ollama_url = runtime.base_url
     database = Database(settings.resolved_data_dir() / DATABASE_FILENAME)
     control = ProcessingControl(database)
     documents = _document_service(settings, database, control)
     activity = ActivityTracker()
     embeddings = embedding_provider or OllamaEmbeddingProvider(
-        settings.ollama_base_url,
+        ollama_url,
         timeout_seconds=settings.embedding_timeout_seconds,
         keep_alive=settings.embedding_keep_alive,
     )
     knowledge = _knowledge_service(settings, database, embeddings, activity, control)
     jobs = JobsService(documents, knowledge, control)
+    setup = SetupService(database, runtime, embeddings, knowledge, settings)
     maintenance = Maintenance()
     backups = BackupService(
         db=database,
@@ -76,6 +88,7 @@ def create_app(
         data_dir=settings.resolved_data_dir(),
         max_upload_bytes=settings.backup_max_upload_gb * 1024**3,
     )
+    updates = UpdateService(settings.update_url, settings.resolved_data_dir(), backups)
     # Document files must not change while a backup copies them.
     documents.before_file_change = backups.refuse_file_changes
     # Processed documents are indexed; deleted or reprocessed ones are pruned from the index.
@@ -94,6 +107,10 @@ def create_app(
         if applied:
             logger.info("Applied database migrations %s to %s", applied, database.path)
         await asyncio.to_thread(ConfigRepository(database).ensure_default_assistant)
+        # The chat model chosen in the setup wizard replaces the configured default.
+        app.state.settings = await asyncio.to_thread(apply_setup_choices, settings, database)
+        await runtime.start()
+        await asyncio.to_thread(updates.prune_installers)
         await control.load()
         try:
             await documents.processor.start()
@@ -106,7 +123,7 @@ def create_app(
             logger.info("Marked %d interrupted chat replies", interrupted)
         owned = provider is None
         app.state.provider = provider or OllamaProvider(
-            settings.ollama_base_url, timeout_seconds=settings.ollama_timeout_seconds
+            ollama_url, timeout_seconds=settings.ollama_timeout_seconds
         )
         try:
             yield
@@ -118,6 +135,9 @@ def create_app(
                 await app.state.provider.aclose()
             if embedding_provider is None:
                 await embeddings.aclose()
+            await setup.stop()
+            # Last: stops LocalMind's private Ollama (never one it did not start).
+            await runtime.stop()
 
     app = FastAPI(
         title="LocalMind",
@@ -135,6 +155,9 @@ def create_app(
     app.state.jobs = jobs
     app.state.backups_dir = settings.resolved_data_dir() / BACKUPS_DIRNAME
     app.state.backups = backups
+    app.state.runtime = runtime
+    app.state.setup = setup
+    app.state.updates = updates
     # The last middleware added runs first: foreign Host headers are rejected before Origin.
     app.add_middleware(MaintenanceMiddleware, maintenance=maintenance)
     app.add_middleware(SameOriginMiddleware)

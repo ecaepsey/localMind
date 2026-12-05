@@ -506,3 +506,44 @@ A runaway `sed -i` during development wrote a 2.3 GB temporary `.py` file into `
 - The assistant picker appears only when there is more than one assistant; the chat badge counts all ready documents, not only the assistant's collections.
 - The model still makes Phase 5 mistakes (for example inventing a port number while citing a source for another fact).
 - Manual run with the network off still pending (Phases 4–6).
+
+## Phase 7: Windows installer and setup wizard (implemented 2026-12-05; **not yet verified on Windows**)
+
+Objective: a downloadable Windows installer with which a non-technical customer installs, sets up and runs LocalMind (Download → Install → Configure → Upload documents → Chat).
+
+Decisions (approved 2026-12-04/05): GitHub Actions Windows workflow plus a manual pass on the owner's Windows PC; Ollama downloaded during setup when missing (pinned v0.40.19, SHA-256 verified), not bundled; updates from GitHub Releases with Ed25519 signatures (`cryptography`), source configurable; localhost only (network access later, with accounts); unsigned installers for now. See ADR 0010.
+
+| Task | Status | Verification |
+|---|---|---|
+| T1 Desktop launcher and runtime | ✅ Done (macOS) / ⏳ Windows | `desktop/launcher.py`: single-instance file lock, free port from 8080, server child restarted after crashes (not after Quit), browser, `--background`, `--stop`; Windows job object (kill on close, breakaway for the update installer); per-user start-with-Windows. `providers/ollama_runtime.py`: use a running Ollama, else a private instance on 11435 (installed binary or the pinned download, resumable, verified, safely unpacked), restarted with backoff, never stopping an external Ollama. Tests (macOS): lock, instance file, busy port skipped; the real launcher run as processes: second launch defers, `--stop` exits cleanly, a killed server is restarted, nothing left running; runtime: external detection, private start/crash-restart/stop with a fake `ollama`, install with a dropped connection then a resumed download (Range), checksum mismatch refused, unsafe zip members refused. Two bugs found by these tests and fixed: an interrupted download lost up to 1 MB already received; a runtime that could not be started left the status at "starting" forever (now reported and retried; unpacked binaries keep their executable bit). |
+| T2 Hardware and recommendation | ✅ Done | `psutil`, `nvidia-smi`, Windows CIM (8 s limits). Rules: <8 GB → qwen3:0.6b (warning), else qwen3:1.7b; qwen3:4b experimental; installed suitable models reused; warnings for memory, disk, architecture, no GPU. 8 recommendation tests. On this Mac: macOS arm64, 24 GB, 14 cores, Apple GPU, 143 GB free → qwen3:1.7b (installed, no download). Windows GPU detection not yet run. |
+| T3 Setup wizard | ✅ Done | Backend: saved step in `app_state`, existing installations skip the wizard, model choice applied to chat, preparation with progress/pause/retry, immediate error when an Ollama LocalMind does not manage is down (found when a test waited 2 minutes). Frontend `/setup`, 8 screens, Russian and English. Browser (headless Chrome, real launcher, fresh data folder, your Ollama): redirected to the wizard, hardware, model, download step showing the existing Ollama and installed models, profile, assistant, upload, ready; reopened at the saved step after a stop; first question answered with a citation ("24 vacation days [S1]", qwen3:1.7b); Quit stopped launcher and server, freed the port and left your Ollama running. With your Ollama present there was nothing to download, so the download screens' progress was only seen in tests. |
+| T4 Packaging | ✅ Spec built on macOS / ⏳ Windows | `packaging/windows/LocalMind.spec` (folder build), `LocalMind.iss` (per-user, shortcuts, start with Windows, stops LocalMind before replacing files, keeps its own copy for rollback, asks before deleting data), `build.ps1`. The spec builds on macOS (41 MB) and that build was run end to end: web app served, PDF processed in a child process (PDFium), indexed (sqlite-vec), searched, stopped cleanly. The Windows `.exe` and the installer have **not been built yet** (PyInstaller cannot cross-compile). |
+| T5 Windows CI | ✅ Written / ⏳ never run | `.github/workflows/windows.yml`: test suites on Windows; installer build plus `smoke_test.py` stages (install, setup with real downloads, offline cited answer with outbound firewall rules, restart, upgrade over the running app, uninstall keeping data, reinstall, uninstall deleting data; process and resource checks after each stop). **Blocked: needs these changes pushed.** |
+| T6 Updates | ✅ Done (logic) / ⏳ Windows install | Signed `latest.json` (+ `.sig`) checked against the embedded Ed25519 key; installer SHA-256 and size verified; backup before installing; `pending.json`; detached installer with `/RESTART=1`; the new launcher records success or rolls back (offline restore + previous installer). `packaging/release/release.py` keygen/sign (keygen refuses a key inside the repository). 11 tests: signature valid/tampered/other key, HTTPS-only installers, version order, check/download/verify against a local release server, corrupted download refused, disabled without a key, success recorded, full rollback with a real backup. Updates stay disabled until the owner runs `keygen` and commits the public key. Installing an update has not run on Windows. |
+| T7 Docs | ✅ Done | `docs/INSTALL.md` (customers, incl. SmartScreen), `packaging/README.md` (build, CI, releasing, code signing, public release repository), ADR 0010, `licenses.md` (cryptography, PyInstaller, Inno Setup, Ollama download), `.env.example`, README, architecture. |
+
+`scripts/check.sh` (macOS): 552 backend and 91 frontend tests pass; Ruff, mypy strict, ESLint, tsc and the build clean.
+
+### Phase 7 acceptance criteria
+| Criterion | Status |
+|---|---|
+| Installs on a clean Windows machine | ⏳ not yet run (CI written; needs a push), manual pass on the owner's PC pending |
+| No development tools or terminal commands | ✅ by design (installer, wizard, in-app quit/updates); ⏳ to confirm on Windows |
+| Hardware detection recommends a compatible model | ✅ tests and macOS; ⏳ Windows GPU detection |
+| Models download through the wizard | ✅ tests and macOS (reuse path); ⏳ real downloads on Windows (CI) |
+| Interrupted setup resumes or recovers | ✅ saved step (browser), resumed runtime download (tests), retry |
+| Configure the business and upload documents | ✅ browser |
+| RAG chat offline after setup | ✅ macOS chat with local models; ⏳ Windows with firewall-blocked internet (CI) |
+| Restart preserves all data | ✅ macOS launcher tests; ⏳ Windows (CI) |
+| Updates preserve functionality and data | ✅ logic and rollback tests; ⏳ installer upgrade on Windows (CI) |
+| Uninstallation works | ⏳ Windows (CI, manual) |
+| Installation and regression tests pass | ✅ regression suites on macOS; ⏳ Windows |
+
+### Phase 7 known limitations and risks
+- Nothing has run on Windows yet; Windows-only code (job object, registry, CIM query, Inno Setup script, the frozen `.exe`) is unverified.
+- Unsigned installer: SmartScreen warns on first run.
+- Setup needs the internet once (Ollama about 1.7 GB, models 1.5–4 GB).
+- Updates are disabled until the release signing key is created; losing that key blocks signed updates for existing installations.
+- The repository is public; see `packaging/README.md` for a separate public release repository if the source should become private.
+- Windows ARM, multi-user machines, proxies and antivirus interactions are untested. Models stay in Ollama's shared folder after uninstall.

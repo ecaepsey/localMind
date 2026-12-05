@@ -523,3 +523,102 @@ export interface BackupVerification {
   total_bytes: number
   missing_files: number
 }
+
+// Phase 7 setup wizard and desktop app (backend modules/setup)
+
+export type SetupStep = 'welcome' | 'hardware' | 'model' | 'download' | 'business' | 'assistant' | 'documents' | 'ready'
+
+export interface SetupState {
+  completed: boolean
+  step: SetupStep
+}
+
+export interface ModelOption {
+  name: string
+  size_bytes: number
+  min_memory_bytes: number
+  experimental: boolean
+  installed: boolean
+}
+
+export type RuntimeState =
+  | 'unmanaged'
+  | 'external'
+  | 'not_installed'
+  | 'unsupported'
+  | 'downloading'
+  | 'installing'
+  | 'starting'
+  | 'running'
+  | 'stopped'
+  | 'failed'
+
+export interface DownloadInfo {
+  status: 'idle' | 'downloading' | 'completed' | 'failed'
+  completed_bytes: number
+  total_bytes: number | null
+  progress: number | null
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface SetupStatus extends SetupState {
+  hardware: {
+    os: string
+    os_version: string
+    architecture: string
+    cpu: string
+    cpu_cores: number | null
+    memory_total_bytes: number | null
+    memory_available_bytes: number | null
+    disk_free_bytes: number | null
+    gpus: { name: string; memory_bytes: number | null; vendor: string }[]
+  }
+  recommendation: {
+    chat_model: string
+    options: ModelOption[]
+    // memory_insufficient, memory_low, disk_low, architecture_unsupported, cpu_only
+    warnings: string[]
+    download_bytes: number
+  }
+  runtime: {
+    state: RuntimeState
+    private: boolean
+    version: string | null
+    reachable: boolean
+    download_bytes: number
+    download_total: number | null
+    error_code: string | null
+    error_message: string | null
+  }
+  chat_model: { name: string; installed: boolean; download: DownloadInfo }
+  embedding_model: { name: string; installed: boolean; download: DownloadInfo }
+  preparing: boolean
+  ready: boolean
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface DesktopInfo {
+  version: string
+  // The installed app: LocalMind manages the AI runtime and can quit.
+  managed: boolean
+  autostart_supported: boolean
+  autostart_enabled: boolean
+}
+
+export interface UpdateStatus {
+  current_version: string
+  // False when no update source or signing key is configured.
+  enabled: boolean
+  // Installing needs the installed Windows app.
+  can_install: boolean
+  checked_at: string | null
+  release: { version: string; released_at: string | null; size: number; notes: Record<string, string> } | null
+  available: boolean
+  error_code: string | null
+  error_message: string | null
+  download: 'idle' | 'downloading' | 'ready' | 'failed'
+  downloaded_bytes: number
+  last_result: { result: string; from_version: string; to_version: string } | null
+}

@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react'
-import { listAssistants } from './api/client'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { getDesktopInfo, getSetupState, listAssistants, quitApp } from './api/client'
+import type { DesktopInfo } from './api/types'
 import { StatusBadge } from './components/StatusBadge'
 import { AdminLayout } from './features/admin/AdminLayout'
 import { adminSection, ADMIN_PATHS } from './features/admin/paths'
@@ -10,6 +11,8 @@ import { DashboardPage } from './features/admin/DashboardPage'
 import { HealthPage } from './features/admin/HealthPage'
 import { JobsPage } from './features/admin/JobsPage'
 import { useLoad } from './features/admin/hooks'
+import { Loading } from './features/admin/ui'
+import { useConfirm } from './features/admin/useConfirm'
 import { AssistantPicker } from './features/chat/AssistantPicker'
 import { ChatView } from './features/chat/ChatView'
 import { DocumentPage } from './features/documents/DocumentPage'
@@ -20,14 +23,70 @@ import { ConversationList } from './features/chat/ConversationList'
 import { KnowledgeBadge } from './features/chat/KnowledgeBadge'
 import { useChat } from './features/chat/useChat'
 import { SettingsPage } from './features/settings/SettingsPage'
+import { SETUP_PATH } from './features/setup/format'
+import { SetupWizard } from './features/setup/SetupWizard'
 import { useI18n } from './i18n/context'
 import { LOCALES, isLocale } from './i18n/translate'
 import { navigate, usePathname } from './lib/navigation'
 
 const CONVERSATION_PREFIX = '/c/'
 
+/**
+ * A new installation goes through the setup wizard first (Phase 7); the installed app can be
+ * quit from the header.
+ */
 export default function App() {
+  const { t } = useI18n()
+  const setup = useLoad(getSetupState)
+  const desktop = useLoad(getDesktopInfo)
+  const [stopped, setStopped] = useState(false)
+  const completed = setup.data?.completed
+  useEffect(() => {
+    if (completed && window.location.pathname === SETUP_PATH) navigate('/', { replace: true })
+  }, [completed])
+  if (stopped) {
+    return (
+      <Shell>
+        <div className="m-auto max-w-md p-6 text-center">
+          <h2 className="text-lg font-semibold">{t('desktop.stopped')}</h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{t('desktop.stoppedHint')}</p>
+        </div>
+      </Shell>
+    )
+  }
+  if (!setup.data) {
+    return <Shell>{setup.error === null ? <Loading /> : <MainApp desktop={desktop.data} onQuit={() => setStopped(true)} />}</Shell>
+  }
+  if (!setup.data.completed) {
+    return (
+      <Shell>
+        <SetupWizard
+          initialStep={setup.data.step}
+          onDone={() => {
+            navigate('/', { replace: true })
+            setup.refresh()
+          }}
+        />
+      </Shell>
+    )
+  }
+  return <MainApp desktop={desktop.data} onQuit={() => setStopped(true)} />
+}
+
+function Shell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex h-dvh flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <h1 className="text-base font-semibold">LocalMind</h1>
+      </header>
+      {children}
+    </div>
+  )
+}
+
+function MainApp({ desktop, onQuit }: { desktop: DesktopInfo | null; onQuit: () => void }) {
   const { t, locale, setLocale } = useI18n()
+  const { confirm, dialog } = useConfirm()
   const path = usePathname()
   const routeConversation = path.startsWith(CONVERSATION_PREFIX) ? path.slice(CONVERSATION_PREFIX.length) : null
   const [listVersion, setListVersion] = useState(0)
@@ -90,6 +149,25 @@ export default function App() {
             </option>
           ))}
         </select>
+        {desktop?.managed && (
+          <button
+            onClick={async () => {
+              const ok = await confirm({
+                title: t('desktop.quitTitle'),
+                body: t('desktop.quitBody'),
+                confirmLabel: t('desktop.quit'),
+              })
+              if (ok) {
+                await quitApp().catch(() => undefined)
+                onQuit()
+              }
+            }}
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            {t('desktop.quit')}
+          </button>
+        )}
+        {dialog}
         {onChat && (
           <button
             onClick={() => {

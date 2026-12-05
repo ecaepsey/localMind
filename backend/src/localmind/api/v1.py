@@ -9,7 +9,9 @@ from localmind.modules.conversations.router import router as conversations_route
 from localmind.modules.documents.router import router as documents_router
 from localmind.modules.jobs.router import router as jobs_router
 from localmind.modules.knowledge.router import router as knowledge_router
+from localmind.modules.setup.router import router as setup_router
 from localmind.modules.system.router import router as system_router
+from localmind.modules.updates.router import router as updates_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(system_router)
@@ -22,3 +24,5 @@ router.include_router(collections_router)
 router.include_router(jobs_router)
 router.include_router(admin_router)
 router.include_router(backup_router)
+router.include_router(setup_router)
+router.include_router(updates_router)

@@ -310,7 +310,7 @@ function BulkBar({
   )
 }
 
-function DropZone({ maxBytes, onFiles }: { maxBytes: number; onFiles: (files: FileList) => void }) {
+export function DropZone({ maxBytes, onFiles }: { maxBytes: number; onFiles: (files: FileList) => void }) {
   const { t } = useI18n()
   const input = useRef<HTMLInputElement>(null)
   const [over, setOver] = useState(false)
@@ -380,7 +380,7 @@ function useUploadErrorText() {
   }
 }
 
-function UploadList({ items, onClear }: { items: UploadItem[]; onClear: () => void }) {
+export function UploadList({ items, onClear }: { items: UploadItem[]; onClear: () => void }) {
   const { t } = useI18n()
   const errorText = useUploadErrorText()
   const finished = items.some((item) => item.state === 'done' || item.state === 'error')

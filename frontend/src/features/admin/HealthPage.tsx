@@ -4,6 +4,7 @@ import type { Diagnostics, RepairAction } from '../../api/types'
 import { useI18n } from '../../i18n/context'
 import { modelStateLabel } from '../knowledge/format'
 import { HealthBanner } from './DashboardPage'
+import { UpdatesCard } from './UpdatesCard'
 import { AdminPage, Button, Card, ErrorNote, Loading, Notice } from './ui'
 import { formatBytes } from './format'
 import { useAction, useLoad } from './hooks'
@@ -74,6 +75,7 @@ export function HealthPage({ onNavigate }: { onNavigate: (path: string) => void 
             <Storage data={data} busy={action.busy} onRepair={(a) => void repair(a)} />
             <Indexes data={data} busy={action.busy} onRepair={(a) => void repair(a)} />
           </div>
+          <UpdatesCard />
           <Advanced data={data} />
         </>
       )}

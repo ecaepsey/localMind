@@ -1,0 +1,61 @@
+# Publishes a Windows installer to the PUBLIC repository ecaepsey/localmind-releases as a
+# DRAFT release. Triggered by pushing a version tag (v0.2.0) in this private source repository.
+#
+# Only two explicitly named files are uploaded: the installer and a copy with a fixed name for
+# the landing page's "latest installer" link. No source code, secrets, databases, documents or
+# build folders are ever uploaded. latest.json and its signature are made and attached by the
+# release owner locally (the signing key never reaches CI); then the draft is published.
+#
+# Needs the repository secret RELEASES_TOKEN: a fine-grained token with "Contents: read and
+# write" on ecaepsey/localmind-releases only.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create in localmind-releases (e.g. v0.2.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Check the tag matches the app version
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path backend/src/localmind/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$version" -ne $env:TAG) { throw "Tag $env:TAG does not match the app version $version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/windows/build.ps1
+      - name: Create a draft release with the installer only
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if (-not $env:GH_TOKEN) { throw "The RELEASES_TOKEN secret is not set" }
+          $installer = "dist/LocalMind-Setup-$env:VERSION.exe"
+          Copy-Item $installer dist/LocalMind-Setup.exe
+          gh release create $env:TAG --repo ecaepsey/localmind-releases --draft `
+            --title "LocalMind $env:VERSION" `
+            --notes "Release notes, latest.json and latest.json.sig are added before publishing." `
+            $installer "$installer.sha256" dist/LocalMind-Setup.exe

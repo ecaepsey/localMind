@@ -62,6 +62,11 @@ class FakeEmbeddingProvider:
     async def health_check(self) -> ProviderHealth:
         return ProviderHealth(available=self.available, version="fake")
 
+    async def installed_models(self) -> list[str]:
+        if not self.available:
+            raise ProviderUnavailable("fake runtime is down")
+        return sorted(self.installed)
+
     async def get_model_info(self, model: str) -> EmbeddingModelInfo:
         if not self.available:
             raise ProviderUnavailable("fake runtime is down")

@@ -33,6 +33,10 @@ Browser ──HTTP/SSE──▶ LocalMind backend (FastAPI, 127.0.0.1:8080) ─�
 | `modules/jobs/` | `ProcessingControl` (pause/resume, kept in `app_state`) and the jobs overview over extraction and indexing; no job table of its own. |
 | `modules/admin/` | Dashboard overview, diagnostics (runtime, models, `psutil` resources, storage, database and index checks) and repairs. Reads other modules' state only. |
 | `modules/backup/` | Backup archive format and validation (`archive.py`), the data swap with rollback and crash recovery (`swap.py`), and the background backup/restore service. |
+| `desktop/` | Installed app (Phase 7, ADR 0010): `launcher.py` (single instance, port choice, server supervision, browser, `--stop`), `instance.py`, `processes.py` (Windows job object; detached update installer), `autostart.py` (per-user Run entry), `update_recovery.py` (record or roll back an update). |
+| `providers/runtime.py`, `providers/ollama_runtime.py` | The AI runtime as a process: use a running Ollama, or run LocalMind's private one (installed binary or the pinned, verified download), supervised and stopped with LocalMind. |
+| `modules/setup/` | First-launch wizard backend: hardware detection, model recommendation, saved progress, preparation (runtime and model downloads); `/system/desktop`, `/system/autostart`, `/system/shutdown`. |
+| `modules/updates/` | Signed release information (Ed25519), installer download and verification, backup and hand-over to the installer. |
 | `core/maintenance.py` | Maintenance mode during a restore: API requests are refused (503 `maintenance`) except the restore status and `/health`. |
 
 The dependency direction is router → service → `AIProvider` protocol. Concrete providers are only constructed in `main.py`.
@@ -141,6 +145,15 @@ Model output is rendered as Markdown with raw HTML disabled.
 - There is no authentication yet. This is acceptable only because of localhost binding, and authentication arrives in a later phase. Administration (including backup download and restore) has the same protection as the rest of the API. Collections limit what an assistant searches; they are not access control.
 - Backup archives are untrusted when restored: only expected member names (no absolute paths, `..`, links or encryption), checksums from the manifest, declared sizes checked against free disk space, `integrity_check`, and extraction to paths built from validated names, never `extractall`. Backups are not encrypted.
 - `SameOriginMiddleware` rejects any `POST`/`PUT`/`PATCH`/`DELETE` to `/api/` whose `Origin` header does not match the `Host` (403 `cross_origin_request`). This matters because a multipart upload or a body-less `POST` needs no CORS preflight. Requests without `Origin` (curl, local scripts) are allowed. The Vite dev proxy rewrites `Origin` to the backend's.
+
+## Installed app (Phase 7)
+
+```
+LocalMind.exe (launcher, job object) ── single-instance lock, free port, restarts on crash
+   └─ LocalMind.exe --serve (FastAPI) ── finds Ollama, or runs the private one:
+         └─ ollama serve (127.0.0.1:11435, private; never an external Ollama)
+```
+The setup wizard (`/setup`) runs on first launch; updates and rollback are described in ADR 0010.
 
 ## Installation-driven decisions
 

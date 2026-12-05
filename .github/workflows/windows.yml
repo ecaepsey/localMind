@@ -1,0 +1,109 @@
+# Windows: the test suites, then the installer built and exercised on a fresh machine
+# (install, setup with real downloads, offline cited answer, restart, upgrade, uninstall).
+name: windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          uv run --no-sync ruff check src tests evaluation
+          uv run --no-sync mypy src tests
+          uv run --no-sync pytest -q
+      - name: Frontend tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # Small models keep the run short; customers get the wizard's recommendation.
+      LOCALMIND_EMBEDDING_MODEL: all-minilm
+      SMOKE_CHAT_MODEL: qwen3:0.6b
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build the installer
+        shell: pwsh
+        run: packaging/windows/build.ps1
+      - name: Build a newer installer (for the upgrade test)
+        shell: pwsh
+        run: packaging/windows/build.ps1 -Version 0.1.1 -InstallerOnly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: |
+            dist/LocalMind-Setup-*.exe
+            dist/LocalMind-Setup-*.exe.sha256
+
+      - name: Install
+        run: python packaging/windows/smoke_test.py install dist/LocalMind-Setup-0.1.0.exe
+      - name: First launch and setup (downloads the AI runtime and models)
+        run: python packaging/windows/smoke_test.py setup
+      - name: Block internet access for LocalMind and its AI runtime
+        shell: pwsh
+        run: |
+          foreach ($program in "$env:LOCALAPPDATA\Programs\LocalMind\LocalMind.exe",
+                               "$env:LOCALAPPDATA\LocalMind\runtime\ollama\ollama.exe") {
+            New-NetFirewallRule -DisplayName "Block LocalMind test $program" -Direction Outbound `
+              -Program $program -Action Block -RemoteAddress Internet | Out-Null
+          }
+      - name: Upload a document and get a cited answer offline
+        run: python packaging/windows/smoke_test.py chat
+      - name: Restart keeps all data and leaves no processes
+        run: python packaging/windows/smoke_test.py restart
+      - name: Upgrade over the running app
+        run: python packaging/windows/smoke_test.py upgrade dist/LocalMind-Setup-0.1.1.exe
+      - name: Stop
+        run: python packaging/windows/smoke_test.py stop
+      - name: Uninstall, keeping the data
+        run: python packaging/windows/smoke_test.py uninstall
+      - name: Reinstall finds the data
+        run: python packaging/windows/smoke_test.py reinstall-keeps-data dist/LocalMind-Setup-0.1.1.exe
+      - name: Uninstall, deleting the data
+        run: python packaging/windows/smoke_test.py uninstall --delete-data
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            install.log
+            ~/AppData/Local/LocalMind/logs/
+          if-no-files-found: ignore

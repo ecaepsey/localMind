@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from localmind.modules.knowledge.download import DownloadStatus
+from localmind.modules.knowledge.download import DownloadState, DownloadStatus
 from localmind.modules.knowledge.retrieval import (
     RetrievalResult,
     RetrievedChunk,
@@ -29,6 +29,17 @@ class DownloadSchema(BaseModel):
     error_code: str | None
     error_message: str | None
 
+    @classmethod
+    def from_domain(cls, d: DownloadState) -> Self:
+        return cls(
+            status=d.status,
+            completed_bytes=d.completed_bytes,
+            total_bytes=d.total_bytes,
+            progress=None if d.fraction is None else round(d.fraction * 100, 1),
+            error_code=d.error_code,
+            error_message=d.error_message,
+        )
+
 
 class EmbeddingModelSchema(BaseModel):
     name: str
@@ -50,14 +61,7 @@ class EmbeddingModelSchema(BaseModel):
             installed=m.installed,
             size_bytes=m.size_bytes,
             download_size_bytes=m.download_size_bytes,
-            download=DownloadSchema(
-                status=d.status,
-                completed_bytes=d.completed_bytes,
-                total_bytes=d.total_bytes,
-                progress=None if d.fraction is None else round(d.fraction * 100, 1),
-                error_code=d.error_code,
-                error_message=d.error_message,
-            ),
+            download=DownloadSchema.from_domain(d),
         )
 
 
